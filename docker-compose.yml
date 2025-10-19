@@ -35,9 +35,7 @@ services:
 
   # PGVectorRAGIndexer application
   app:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/valginer0/pgvectorragindexer:latest
     container_name: vector_rag_app
     restart: always
     environment:

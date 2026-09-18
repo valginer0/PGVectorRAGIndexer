@@ -345,6 +345,19 @@ def create_mcp_server():
 
     mcp = FastMCP("PGVectorRAGIndexer")
 
+    # Report OUR version, not the SDK's. FastMCP takes no version argument, and
+    # the underlying server falls back to the mcp package's own version when it
+    # is unset — so every client saw the server announce itself as the SDK
+    # version (1.25.0) rather than the product's. Set through the private
+    # attribute because that is the only route the SDK offers; guarded so an
+    # SDK change can never stop the server from starting over a cosmetic field.
+    try:
+        from version import __version__ as _product_version
+
+        mcp._mcp_server.version = _product_version
+    except Exception as exc:  # pragma: no cover - cosmetic only
+        logger.debug("Could not set MCP server version: %s", exc)
+
     @mcp.tool()
     def search_documents(
         query: str,

@@ -88,6 +88,15 @@ async def test_handshake_succeeds():
             init = await session.initialize()
             assert init.serverInfo.name == "PGVectorRAGIndexer"
 
+            # The server must announce OUR version. Before 2026-09-17 it
+            # reported the MCP SDK's version, because FastMCP leaves the field
+            # unset and the SDK falls back to its own — so a client saw 1.25.0
+            # beside a product at 2.17.2.
+            expected = (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()
+            assert init.serverInfo.version == expected, (
+                f"server announced {init.serverInfo.version!r}, expected {expected!r}"
+            )
+
 
 async def test_advertises_exactly_the_three_tools():
     """The tool surface is the public contract an agent binds to.

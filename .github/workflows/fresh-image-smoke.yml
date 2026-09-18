@@ -52,9 +52,13 @@ jobs:
       run: |
         $COMPOSE up -d app
         for i in $(seq 1 60); do
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/health || true)
-          if [ "$code" = "200" ]; then echo "app healthy"; break; fi
-          [ "$i" = 60 ] && { echo "app never became healthy (last: $code)"; exit 1; }
+          # /ready, NOT /health. /health returns 200 as soon as the process can
+          # reply — including while migrations are still running in the
+          # background thread — so waiting on it is a race. /ready returns 503
+          # until initialization is complete AND the database is healthy.
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/ready || true)
+          if [ "$code" = "200" ]; then echo "app ready"; break; fi
+          [ "$i" = 60 ] && { echo "app never became ready (last: $code)"; exit 1; }
           sleep 3
         done
 
@@ -145,9 +149,13 @@ jobs:
         docker compose run --rm app alembic upgrade head
         docker compose up -d app
         for i in $(seq 1 60); do
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/health || true)
-          if [ "$code" = "200" ]; then echo "app healthy"; break; fi
-          [ "$i" = 60 ] && { echo "app never became healthy (last: $code)"; exit 1; }
+          # /ready, NOT /health. /health returns 200 as soon as the process can
+          # reply — including while migrations are still running in the
+          # background thread — so waiting on it is a race. /ready returns 503
+          # until initialization is complete AND the database is healthy.
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/ready || true)
+          if [ "$code" = "200" ]; then echo "app ready"; break; fi
+          [ "$i" = 60 ] && { echo "app never became ready (last: $code)"; exit 1; }
           sleep 3
         done
 
@@ -226,9 +234,15 @@ jobs:
         done
         docker compose up -d app
         for i in $(seq 1 60); do
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/health || true)
-          if [ "$code" = "200" ]; then echo "app responding"; break; fi
-          [ "$i" = 60 ] && { echo "app never responded (last: $code)"; exit 1; }
+          # Wait for /ready, not /health. This job failed on 2026-09-18 for
+          # exactly this reason: /health answered 200 while migrations were
+          # still running in the background thread, the schema check ran against
+          # a half-built database, and reported 0 tables as if the first-run bug
+          # had returned. /ready is the signal this release added precisely so
+          # that "can it reply" and "can it work" stop being the same question.
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/ready || true)
+          if [ "$code" = "200" ]; then echo "app ready"; break; fi
+          [ "$i" = 60 ] && { echo "app never became ready (last: $code)"; exit 1; }
           sleep 3
         done
 

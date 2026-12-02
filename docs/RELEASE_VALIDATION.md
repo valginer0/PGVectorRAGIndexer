@@ -167,3 +167,121 @@ absence of this check is why it shipped.
 | 3 | No connection possible; the desktop app's Local mode disables the API-key field |
 
 The release page for v2.17.0 carries a known-issue callout pointing at v2.17.1.
+
+## v2.17.2 Linux and macOS shell installer repair evidence
+
+The [v2.17.2 release](https://github.com/valginer0/PGVectorRAGIndexer/releases/tag/v2.17.2)
+served both wrappers with CRLF line endings. Removing the carriage return from
+each CRLF pair reproduces the corresponding blob at release commit
+`12599c5e0b90af454656437f043a947adf4ab52c` exactly. The Linux wrapper had 52
+CRLF pairs and the macOS wrapper had 49. `file` reported CRLF on both published
+files. `bash -n` failed with `unexpected end of file` on both.
+
+The [tag-triggered Windows run](https://github.com/valginer0/PGVectorRAGIndexer/actions/runs/34524775885)
+logged checkout of that commit and uploads of both wrappers from the checkout.
+The [upload action at its recorded SHA](https://github.com/softprops/action-gh-release/blob/de2c0eb89ae2a093876385947365aca7b0e5f844/src/github.ts#L125-L132)
+reads file bytes directly. A clean checkout of the tag using
+`git -c core.autocrlf=true checkout v2.17.2` reproduced both published files
+byte-for-byte. Windows Git checkout conversion explains the evidence. The
+historical job did not log its effective `core.autocrlf` value.
+
+The release scripts push the version tag. The Windows release workflow handles
+the shell upload. It now runs the same byte and syntax validator used by the
+existing installer verification workflow immediately before the release upload.
+
+### Preserved originals and proposed LF replacements
+
+[Evidence archive](release-evidence/v2.17.2-shell-installers.zip) contains the
+downloaded bytes under `original/` and the exact Git blobs under `replacement/`.
+The original hashes matched GitHub's release metadata. The replacement files
+contain no carriage returns and passed `file` and `bash -n`.
+
+| Asset | Original bytes | Original SHA-256 | Replacement bytes | Replacement SHA-256 |
+|---|---:|---|---:|---|
+| `install-linux.sh` | 1640 | `a0f64f8da6ae3e2ed8d962e6d43b029550a46dfdc3a02668120a92a231d711fb` | 1588 | `aa7beefd5fadfb8c5b7875ca3539d86ecd1d7fb7a45dfb828afa871961f14c21` |
+| `install.command` | 1512 | `458987ce2174e6f86661866747197701ebc328dfa7215eab856df3b27bfea8c5` | 1463 | `909fc711e11b8b21f608f6117d71667e0ecf12f6e34087087565d0f5d43ae931` |
+
+Reproduce the byte checks from the repository root:
+
+```bash
+proof_dir=$(mktemp -d)
+tag_commit=12599c5e0b90af454656437f043a947adf4ab52c
+python3 -m zipfile -e docs/release-evidence/v2.17.2-shell-installers.zip "$proof_dir"
+for asset in install-linux.sh install.command; do
+  git show "$tag_commit:$asset" | cmp - "$proof_dir/replacement/$asset" || exit 1
+  file "$proof_dir/original/$asset" "$proof_dir/replacement/$asset"
+  bash -n -- "$proof_dir/replacement/$asset" || exit 1
+done
+python3 scripts/validate_shell_assets.py "$proof_dir/replacement/install-linux.sh" "$proof_dir/replacement/install.command"
+sha256sum "$proof_dir"/{original,replacement}/*
+```
+
+The Linux candidate forwarded `--dry-run --install-dir /tmp/installer-dry-run`
+to the inspected downstream `installer.sh` from the same release commit. The
+test used a read-only Linux container with `--network none` and a private
+`/tmp`. A `curl` stub required the wrapper's exact URL and copied in the
+inspected installer. The downstream script printed the dry-run banner and
+target path, exited 0, and created no target directory. The wrapper removed
+its temporary installer. The macOS candidate calls the downstream script
+without forwarding arguments, so passing it `--dry-run` would not be a safe
+probe. Its validation here covers bytes and Bash syntax.
+
+To reproduce the isolated Linux probe after extracting the archive:
+
+```bash
+git show "$tag_commit:installer.sh" > "$proof_dir/installer.sh"
+mkdir "$proof_dir/bin"
+cat > "$proof_dir/bin/curl" <<'CURL'
+#!/bin/bash
+set -euo pipefail
+[[ $# == 4 && $1 == -fsSL && $2 == https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/main/installer.sh && $3 == -o && $4 == /tmp/pgvector_installer.sh ]]
+cp /evidence/installer.sh "$4"
+CURL
+chmod +x "$proof_dir/bin/curl"
+docker run --rm --pull never --network none --read-only --no-healthcheck --tmpfs /tmp \
+  --mount "type=bind,src=$proof_dir/bin,dst=/evidence/bin,readonly" \
+  --mount "type=bind,src=$proof_dir/installer.sh,dst=/evidence/installer.sh,readonly" \
+  --mount "type=bind,src=$proof_dir/replacement,dst=/evidence/replacement,readonly" \
+  --entrypoint /bin/bash \
+  ghcr.io/valginer0/pgvectorragindexer@sha256:05c0f24cba04db52665e5d3d124b768eae7772233de781481d2b2551a8b5f462 \
+  -ec 'export PATH=/evidence/bin:/usr/local/bin:/usr/bin:/bin; bash /evidence/replacement/install-linux.sh --dry-run --install-dir /tmp/installer-dry-run; test ! -e /tmp/installer-dry-run; test ! -e /tmp/pgvector_installer.sh'
+```
+
+These candidates repair the LF defect. Both still fetch the installer from
+`main`. This evidence does not establish version-pinned installation.
+
+### Proposed replacement and recovery after owner approval
+
+Extract the evidence archive, pass the checks above, and confirm the live
+release still lists the two original SHA-256 values and the signed MSI. If any
+asset has changed in the meantime, resolve the discrepancy before replacing it.
+The GitHub CLI deletes each existing asset before uploading its replacement.
+Use one asset per operation and verify the download before proceeding to the
+second. [GitHub CLI upload behavior](https://cli.github.com/manual/gh_release_upload)
+
+```bash
+repo=valginer0/PGVectorRAGIndexer
+tag=v2.17.2
+gh release view "$tag" --repo "$repo" --json assets --jq '.assets[] | [.name,.size,.digest] | @tsv'
+for asset in install-linux.sh install.command; do
+  gh release upload "$tag" "$proof_dir/replacement/$asset" --repo "$repo" --clobber || break
+  curl -fLsS "https://github.com/$repo/releases/download/$tag/$asset" -o "$proof_dir/live-$asset" || break
+  cmp "$proof_dir/live-$asset" "$proof_dir/replacement/$asset" || break
+done
+gh release view "$tag" --repo "$repo" --json assets --jq '.assets[] | [.name,.size,.digest] | @tsv'
+```
+
+If an upload or download check fails, stop before replacing the next asset.
+List the release assets using
+`gh api "repos/$repo/releases/tags/$tag" --jq '.assets[] | [.name,.state,.size,.digest] | @tsv'`.
+If GitHub has an empty `starter` entry for the failed asset, remove only that
+entry with `gh release delete-asset "$tag" "$asset" --repo "$repo" --yes`.
+Restore a missing asset with
+`gh release upload "$tag" "$proof_dir/original/$asset" --repo "$repo"`.
+If an incorrect upload occupies its name, restore using the same command with
+`--clobber`. Download the restored URL and compare it with the archived
+original before resuming. If the CLI reported an error but the downloaded
+asset matches the candidate exactly, the asset is already verified and needs
+no restore. Check the MSI digest remains
+`sha256:d726952fbb92c5c63ac9147431a04c3222e78243d2a4608016e77f4f9c975bc8`.
+[GitHub release-asset recovery behavior](https://docs.github.com/en/rest/releases/assets?apiVersion=2022-11-28#upload-a-release-asset)

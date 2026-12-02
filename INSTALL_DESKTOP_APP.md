@@ -19,7 +19,7 @@ For technical details, see [SECURITY.md](SECURITY.md).
 
 **No technical knowledge required!** This installer automatically handles everything:
 
-1. **Download** [`PGVectorRAGIndexer-Setup.exe`](https://github.com/valginer0/PGVectorRAGIndexer/releases/latest/download/PGVectorRAGIndexer-Setup.exe)
+1. **Download** [`PGVectorRAGIndexer.msi`](https://github.com/valginer0/PGVectorRAGIndexer/releases/latest/download/PGVectorRAGIndexer.msi)
 2. **Double-click** the downloaded file
 3. **Wait** for the installer to complete
 

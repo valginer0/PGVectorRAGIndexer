@@ -16,6 +16,8 @@ set -e
 
 GITHUB_REPO="valginer0/PGVectorRAGIndexer"
 BRANCH="main"
+RELEASE_TAG=""
+RELEASE_VERSION=""
 INSTALL_DIR="$HOME/PGVectorRAGIndexer"
 CHANNEL="prod"
 DRY_RUN=false
@@ -27,12 +29,23 @@ while [[ $# -gt 0 ]]; do
         --channel) CHANNEL="$2"; shift 2 ;;
         --install-dir) INSTALL_DIR="$2"; shift 2 ;;
         --branch) BRANCH="$2"; shift 2 ;;
+        --release-tag) RELEASE_TAG="${2:?--release-tag requires a version tag}"; shift 2 ;;
         --dry-run) DRY_RUN=true; shift ;;
         --no-run) NO_RUN=true; shift ;;
-        --help) echo "Usage: installer.sh [--dry-run] [--no-run] [--channel prod|dev] [--install-dir DIR]"; exit 0 ;;
+        --help) echo "Usage: installer.sh [--dry-run] [--no-run] [--channel prod|dev] [--install-dir DIR] [--branch REF | --release-tag vX.Y.Z]"; exit 0 ;;
         *) echo "Unknown option: $1"; exit 1 ;;
     esac
 done
+
+if [[ -n "$RELEASE_TAG" ]]; then
+    if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ || "$CHANNEL" != "prod" ]]; then
+        echo "A versioned installer requires a vX.Y.Z release tag and the prod channel." >&2
+        exit 1
+    fi
+    BRANCH="$RELEASE_TAG"
+    RELEASE_VERSION="${RELEASE_TAG#v}"
+    export APP_IMAGE="ghcr.io/valginer0/pgvectorragindexer:$RELEASE_VERSION"
+fi
 
 # ============================================================================
 # UI HELPER FUNCTIONS
@@ -307,22 +320,49 @@ install_docker() {
 # ============================================================================
 
 setup_application() {
-    # Clone or update repository
+    local repo_url="https://github.com/$GITHUB_REPO.git"
+    local pid
     if [ -d "$INSTALL_DIR/.git" ]; then
-        (cd "$INSTALL_DIR" && git reset --hard HEAD && git pull origin "$BRANCH") >/dev/null 2>&1 &
-        local pid=$!
-        spinner $pid "Updating repository"
-        wait $pid
+        if [[ -n "$RELEASE_TAG" ]]; then
+            if ! git -C "$INSTALL_DIR" diff --quiet HEAD --; then
+                show_error "The existing checkout has tracked changes. Use a clean checkout or a new install directory."
+                return 1
+            fi
+            (cd "$INSTALL_DIR" &&
+                git fetch --no-tags "$repo_url" "refs/tags/$RELEASE_TAG" &&
+                git checkout --detach FETCH_HEAD) >/dev/null &
+        else
+            (cd "$INSTALL_DIR" && git reset --hard HEAD && git pull origin "$BRANCH") >/dev/null 2>&1 &
+        fi
+        pid=$!
+        spinner "$pid" "Updating repository"
+        wait "$pid" || return 1
     else
-        [ -d "$INSTALL_DIR" ] && rm -rf "$INSTALL_DIR"
-        git clone "https://github.com/$GITHUB_REPO.git" "$INSTALL_DIR" >/dev/null 2>&1 &
-        local pid=$!
-        spinner $pid "Cloning repository"
-        wait $pid
+        if [[ -z "$RELEASE_TAG" && -d "$INSTALL_DIR" ]]; then
+            rm -rf "$INSTALL_DIR"
+        fi
+        git clone --branch "$BRANCH" "$repo_url" "$INSTALL_DIR" >/dev/null &
+        pid=$!
+        spinner "$pid" "Cloning repository"
+        wait "$pid" || return 1
+
+        if [[ -n "$RELEASE_TAG" ]]; then
+            # A branch can share the tag's name. Require the actual tag checkout.
+            local tag_commit
+            if ! tag_commit=$(git -C "$INSTALL_DIR" rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}") ||
+                [[ "$(git -C "$INSTALL_DIR" rev-parse HEAD)" != "$tag_commit" ]]; then
+                show_error "The cloned checkout does not match release tag $RELEASE_TAG."
+                return 1
+            fi
+        fi
     fi
     
     if [ ! -d "$INSTALL_DIR" ]; then
         show_error "Failed to clone repository"
+        return 1
+    fi
+    if [[ -n "$RELEASE_TAG" && "$(cat "$INSTALL_DIR/VERSION")" != "$RELEASE_VERSION" ]]; then
+        show_error "The checkout's VERSION does not match $RELEASE_TAG."
         return 1
     fi
     show_success "Repository ready"
@@ -373,10 +413,14 @@ setup_application() {
     # Pull Docker images if Docker is available
     if check_docker && [ -f "./manage.sh" ]; then
         chmod +x ./manage.sh
-        ./manage.sh update "$CHANNEL" >/dev/null 2>&1 &
-        local pid=$!
-        spinner $pid "Pulling Docker images"
-        wait $pid
+        local update_args=(update "$CHANNEL")
+        if [[ -n "$RELEASE_VERSION" ]]; then
+            update_args+=(--version "$RELEASE_VERSION")
+        fi
+        ./manage.sh "${update_args[@]}" >/dev/null 2>&1 &
+        pid=$!
+        spinner "$pid" "Pulling Docker images"
+        wait "$pid" || return 1
         show_success "Docker containers ready"
     fi
     
@@ -404,6 +448,10 @@ main() {
         echo -e "    - Docker"
         echo ""
         echo -e "  ${CYAN}Would install to:${NC} $INSTALL_DIR"
+        if [[ -n "$RELEASE_TAG" ]]; then
+            echo "    Release source: $RELEASE_TAG"
+            echo "    Backend image: $APP_IMAGE"
+        fi
         echo ""
         echo -e "  ${CYAN}Prerequisites status:${NC}"
         echo -e "    Python: $(command -v python3 >/dev/null && python3 --version 2>&1 || echo 'NOT FOUND - will install')"

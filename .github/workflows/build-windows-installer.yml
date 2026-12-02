@@ -40,7 +40,7 @@ jobs:
       if: startsWith(github.ref, 'refs/tags/v')
       shell: python
       run: |
-        import re, os
+        import re, os, subprocess, sys
         tag = os.environ["GITHUB_REF"].replace("refs/tags/", "")
 
         # Patch installer_logic.py so the frozen binary checks out the exact tag
@@ -68,6 +68,7 @@ jobs:
             f.write(patched)
 
         print(f"Pinned DEFAULT_REPO_REF and $Branch to {tag}")
+        subprocess.run([sys.executable, "scripts/pin_shell_installers.py", tag], check=True)
 
     - name: Verify release Docker image pin
       if: startsWith(github.ref, 'refs/tags/v')

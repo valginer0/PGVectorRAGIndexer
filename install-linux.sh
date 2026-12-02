@@ -5,7 +5,7 @@
 # Usage:
 #   chmod +x install-linux.sh && ./install-linux.sh
 #
-# Or if you prefer, just run:
+# For the latest installer from main:
 #   curl -fsSL https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/main/installer.sh | bash
 
 set -e
@@ -32,21 +32,27 @@ if ! command -v curl &>/dev/null; then
 fi
 
 # Download and run installer
-INSTALLER_URL="https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/main/installer.sh"
+DEFAULT_REPO_REF="main"
+INSTALLER_URL="https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/$DEFAULT_REPO_REF/installer.sh"
+INSTALLER_ARGS=()
+if [[ "$DEFAULT_REPO_REF" != "main" ]]; then
+    INSTALLER_ARGS=(--release-tag "$DEFAULT_REPO_REF")
+fi
+
+INSTALLER_PATH=$(mktemp "${TMPDIR:-/tmp}/pgvector-installer.XXXXXX")
+trap 'rm -f -- "$INSTALLER_PATH"' EXIT
 
 echo -e "${CYAN}Downloading installer...${NC}"
-if curl -fsSL "$INSTALLER_URL" -o /tmp/pgvector_installer.sh; then
-    chmod +x /tmp/pgvector_installer.sh
+if curl -fsSL "$INSTALLER_URL" -o "$INSTALLER_PATH"; then
     echo -e "${GREEN}Download complete. Starting installation...${NC}"
     echo ""
-    bash /tmp/pgvector_installer.sh "$@"
-    rm -f /tmp/pgvector_installer.sh
+    bash "$INSTALLER_PATH" "$@" "${INSTALLER_ARGS[@]}"
 else
     echo ""
     echo -e "${RED}Error: Failed to download the installer.${NC}"
     echo "Please check your internet connection and try again."
     echo ""
     echo "You can also try running this command:"
-    echo "  curl -fsSL $INSTALLER_URL | bash"
+    echo "  curl -fsSL $INSTALLER_URL | bash -s -- ${INSTALLER_ARGS[*]}"
     exit 1
 fi

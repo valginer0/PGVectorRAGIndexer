@@ -77,8 +77,8 @@ purchased edition, **including major-version updates**, are included during
 that term. There is **no automatic renewal**. This is a fixed-term license,
 **not a perpetual license**.
 
-For more than 25 users, load multiple Organization license keys into the same
-server; their seats add together. For example, 50 users require two Organization
+For more than 25 users, license stacking lets you load multiple Organization
+licenses into the same server; their seats add together. For example, 50 users require two Organization
 licenses (2 × $1,299 = $2,598 one-time), and 100 users require four
 (4 × $1,299 = $5,196 one-time). Each key retains the term established by its
 own checkout.

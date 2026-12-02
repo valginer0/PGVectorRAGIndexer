@@ -49,10 +49,13 @@ Indicative categories include:
 - Enterprise organizations
 - OEM / redistribution use cases
 
-Typical annual pricing starts in the low hundreds of USD for small teams
-and scales with organization size and deployment scope.
-
-Pricing is intended to be fair, transparent, and proportionate to usage.
+The published Team and Organization Self-Service offers for new purchases are
+one-time fixed-term licenses, described at
+https://www.ragvault.net/self-service-terms-2026-11-18.html
+and https://www.ragvault.net/#pricing. These offers have no automatic renewal.
+Nonstandard arrangements require separate agreement. Existing customers retain
+the terms of their original purchases; this non-binding overview does not
+modify those terms or grant additional rights.
 
 ---
 

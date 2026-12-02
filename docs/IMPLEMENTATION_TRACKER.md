@@ -44,6 +44,12 @@ All roadmap features are **implemented and shipping** as of v2.17.2 The codebase
 - [x] Test: idempotency (running migrations twice = no-op)
 - [x] Documentation for contributors on creating new migrations (`docs/MIGRATIONS_GUIDE.md`)
 
+> **Commercial offer history:** The #13a and #13b details below record earlier
+> pricing and checkout implementations, not the current new-purchase offer.
+> Since November 18, 2026, the published Self-Service offer is one-time,
+> fixed-term Team $499 / Organization $1,299 under
+> [versioned terms](https://www.ragvault.net/self-service-terms-2026-11-18.html). Existing purchases retain their original terms.
+
 ### ✅ #13a Self-Serve Licensing — MVP Pricing Page (Historical Phase)
 - **Effort**: ~2-4h | **Edition**: N/A (website) | **Dependencies**: None
 - **Repo**: `PGVectorRAGIndexerWebsite` | **Branch**: `feature/pricing-page`
@@ -53,7 +59,7 @@ All roadmap features are **implemented and shipping** as of v2.17.2 The codebase
 - [x] Responsive CSS: 4-col → 2-col → 1-col grid, glassmorphism cards, featured card highlight
 - [x] Nav link added between Teams and Developers
 
-### ✅ #13b Self-Serve Licensing — Stripe Automation (Current Live Behavior)
+### ✅ #13b Self-Serve Licensing — Stripe Automation (Historical Phase)
 - **Effort**: ~6-8h | **Edition**: N/A (website + backend) | **Dependencies**: #13a, #17
 - **Repo**: `PGVectorRAGIndexerWebsite` (Vercel serverless functions)
 - [x] Stripe Checkout integration (Team $299/yr + Organization $799/yr)

@@ -208,6 +208,11 @@ jobs:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             out.write(f"notes<<EOF\n{notes}\nEOF\n")
 
+    - name: Validate release shell assets
+      if: startsWith(github.ref, 'refs/tags/')
+      shell: bash
+      run: python scripts/validate_shell_assets.py install.command install-linux.sh
+
     - name: Upload MSI to Release
       if: startsWith(github.ref, 'refs/tags/')
       uses: softprops/action-gh-release@v1

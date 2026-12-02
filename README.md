@@ -11,7 +11,7 @@
 > **Commercial use?**  
 > PGVectorRAGIndexer is free for personal use, education, research, and evaluation.  
 > Production, CI/CD, or ongoing internal company use requires a commercial license.  
-> See [COMMERCIAL.md](./COMMERCIAL.md).
+> [Current Self-Service pricing](https://www.ragvault.net/#pricing) · [Terms](https://www.ragvault.net/self-service-terms-2026-11-18.html) · [Commercial licensing details](./COMMERCIAL.md).
 
 ---
 
@@ -1042,8 +1042,9 @@ A commercial license is required for:
 - ongoing internal company use
 - use as part of a paid, hosted, or client-facing service
 
-See [COMMERCIAL.md](./COMMERCIAL.md) for details on when a commercial license is required
-and how to obtain one.
+See [COMMERCIAL.md](./COMMERCIAL.md) for commercial-use scope, and the
+[current Self-Service pricing](https://www.ragvault.net/#pricing) and
+[versioned terms](https://www.ragvault.net/self-service-terms-2026-11-18.html) for currently available offers.
 
 If you are unsure whether your use case requires a commercial license, feel free to reach out.
 

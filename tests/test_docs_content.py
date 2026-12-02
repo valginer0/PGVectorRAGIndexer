@@ -28,17 +28,29 @@ def _read(rel: str) -> str:
 class TestCommercialMd:
     """Verify COMMERCIAL.md reflects current pricing and contact details."""
 
-    def test_team_annual_price(self):
-        assert "$299/yr" in _read("COMMERCIAL.md"), "Team annual price should be $299/yr"
+    def test_new_team_and_organization_self_service_prices(self):
+        content = _read("COMMERCIAL.md")
+        assert "| Team | $499 one-time | Up to 5 |" in content
+        assert "| Organization | $1,299 one-time | 25 per license |" in content
 
-    def test_team_perpetual_price(self):
-        assert "$499" in _read("COMMERCIAL.md"), "Team one-time price should be $499"
+    def test_fixed_term_and_major_version_updates(self):
+        content = _read("COMMERCIAL.md")
+        assert "3,650 days from checkout-session creation" in content
+        assert "including major-version updates" in content
+        assert "no automatic renewal" in content.lower()
+        assert "not a perpetual license" in content.lower()
 
-    def test_org_annual_price(self):
-        assert "$799/yr" in _read("COMMERCIAL.md"), "Organization annual price should be $799/yr"
+    def test_refund_and_self_service_exclusions(self):
+        content = _read("COMMERCIAL.md").lower()
+        assert "full refund" in content and "within 14 days" in content
+        for exclusion in ("technical support", "setup assistance", "onboarding",
+                          "deployment services", "guaranteed response times"):
+            assert exclusion in content
 
-    def test_org_perpetual_price(self):
-        assert "$1,299" in _read("COMMERCIAL.md"), "Organization one-time price should be $1,299"
+    def test_preserve_prior_purchases_and_versioned_terms(self):
+        content = _read("COMMERCIAL.md")
+        assert "Existing customers retain the terms of their original purchases" in content
+        assert "https://www.ragvault.net/self-service-terms-2026-11-18.html" in content
 
     def test_contact_email_correct(self):
         content = _read("COMMERCIAL.md")
@@ -70,45 +82,48 @@ class TestCommercialMd:
 # ── Pricing consistency across docs ──────────────────────────────────────────
 
 class TestPricingConsistencyAcrossDocs:
-    """Dollar figures in price-bearing docs must not contradict COMMERCIAL.md.
+    """Check active new-purchase claims against the versioned Self-Service terms.
 
-    COMMERCIAL.md is canonical: Team $299/yr / $499 one-time, Organization
-    $799/yr / $1,299 one-time; $1,598 and $3,196 are documented
-    license-stacking multiples (2x / 4x Organization annual).
-
-    CHANGELOG.md is deliberately excluded — historical entries legitimately
-    reference superseded prices.
-
-    If pricing changes, update ALLOWED_FIGURES together with COMMERCIAL.md.
+    Earlier offers in CHANGELOG.md and docs/IMPLEMENTATION_TRACKER.md are
+    historical and intentionally excluded from active-offer assertions.
     """
 
-    PRICE_BEARING_DOCS = [
-        "COMMERCIAL.md",
-        "docs/IMPLEMENTATION_TRACKER.md",
+    ACTIVE_DOCS = [
+        "COMMERCIAL.md", "README.md", "COMMERCIAL_FAQ.md",
+        "COMMERCIAL_LICENSE_REQUEST_TEMPLATE.md", "LICENSE_COMMERCIAL.txt",
         "docs/LARGE_ORG_LICENSING.md",
     ]
+    PRICE_BEARING_DOCS = ["COMMERCIAL.md", "docs/LARGE_ORG_LICENSING.md"]
+    ALLOWED_FIGURES = {"$499", "$1,299", "$2,598", "$5,196"}
+    SUPERSEDED_PRICES = ("$199/yr", "$299/yr", "$599/yr", "$799/yr",
+                         "$1,598/yr", "$3,196/yr")
 
-    ALLOWED_FIGURES = {"$299", "$499", "$799", "$1,299", "$1,598", "$3,196"}
-
-    SUPERSEDED_PRICES = ["$199/yr", "$599/yr", "$349"]
-
-    @pytest.mark.parametrize("doc", PRICE_BEARING_DOCS)
-    def test_no_superseded_prices(self, doc):
+    @pytest.mark.parametrize("doc", ACTIVE_DOCS)
+    def test_no_obsolete_annual_prices_or_renewal_offers(self, doc):
         content = _read(doc)
-        found = [stale for stale in self.SUPERSEDED_PRICES if stale in content]
-        assert not found, f"{doc} contains superseded price(s): {found}"
+        for old in self.SUPERSEDED_PRICES:
+            assert old not in content, f"{doc} still advertises {old}"
+        assert "One-time (perpetual)" not in content
+        assert "Term preference: monthly / annual / perpetual" not in content
 
     @pytest.mark.parametrize("doc", PRICE_BEARING_DOCS)
-    def test_dollar_figures_match_commercial_md(self, doc):
-        figures = set(re.findall(r"\$[\d,]+", _read(doc)))
-        unexpected = figures - self.ALLOWED_FIGURES
-        assert not unexpected, (
-            f"{doc} contains dollar figure(s) {sorted(unexpected)} not in the "
-            f"canonical set {sorted(self.ALLOWED_FIGURES)} from COMMERCIAL.md — "
-            "either a stale price or a new price that requires updating "
-            "ALLOWED_FIGURES and COMMERCIAL.md together"
-        )
+    def test_no_other_current_offer_prices(self, doc):
+        amounts = set(re.findall(r"\$[\d,]+", _read(doc)))
+        assert not (amounts - self.ALLOWED_FIGURES), (
+            f"{doc} has unexpected current price(s): {sorted(amounts - self.ALLOWED_FIGURES)}")
 
+    @pytest.mark.parametrize("doc", [
+        "COMMERCIAL.md", "README.md", "COMMERCIAL_FAQ.md",
+        "COMMERCIAL_LICENSE_REQUEST_TEMPLATE.md", "LICENSE_COMMERCIAL.txt",
+        "docs/LARGE_ORG_LICENSING.md",
+    ])
+    def test_versioned_terms_link_present(self, doc):
+        assert "https://www.ragvault.net/self-service-terms-2026-11-18.html" in _read(doc)
+
+    def test_old_pricing_tracker_is_explicitly_historical(self):
+        doc = _read("docs/IMPLEMENTATION_TRACKER.md")
+        assert "Commercial offer history" in doc
+        assert "Stripe Automation (Historical Phase)" in doc
 
 class TestInternalSalesDocsPricing:
     """Active sales docs in docs/internal must not quote superseded prices —
@@ -126,7 +141,7 @@ class TestInternalSalesDocsPricing:
         "docs/internal/default_email_reply_smallteam.md",
     ]
 
-    SUPERSEDED_FIGURES = ["$199", "$349", "$599", "$999"]
+    SUPERSEDED_FIGURES = ["$199", "$299/yr", "$349", "$599", "$799/yr", "$999"]
 
     @pytest.mark.parametrize("doc", ACTIVE_INTERNAL_DOCS)
     def test_no_superseded_prices(self, doc):
@@ -137,7 +152,7 @@ class TestInternalSalesDocsPricing:
         found = [stale for stale in self.SUPERSEDED_FIGURES if stale in content]
         assert not found, (
             f"{doc} contains superseded price(s) {found} — current pricing is "
-            "Team $299/yr / $499, Organization $799/yr / $1,299 (COMMERCIAL.md)"
+            "Team $499 one-time, Organization $1,299 one-time (COMMERCIAL.md)"
         )
 
 

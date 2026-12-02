@@ -1,6 +1,12 @@
 # Commercial License Request — Email Template
 
-Use the template below to request a PGVectorRAGIndexer commercial license.
+For the published Team or Organization Self-Service offer, purchase directly via
+[current pricing](https://www.ragvault.net/#pricing) under the
+[November 18, 2026 terms](https://www.ragvault.net/self-service-terms-2026-11-18.html).
+
+Use this email template only for a quote/invoice request, an OEM/agency inquiry,
+or a proposed nonstandard arrangement. Sending it does **not** create or
+promise a different license, support service, or billing period.
 
 ---
 
@@ -38,8 +44,9 @@ We would like to obtain a commercial license for PGVectorRAGIndexer.
 - Expected environment (optional): Windows / macOS / Linux / Docker / mixed
 
 **License preference**
-- Term preference: monthly / annual / perpetual (or “not sure”)
+- Inquiry type: quote/invoice, OEM/agency, or proposed nonstandard arrangement
 - Any procurement requirements? (invoice, PO, vendor onboarding, etc.)
+- Requested deviations, if any, for separate review (no particular offer is implied)
 
 Thank you,  
 <Name>  

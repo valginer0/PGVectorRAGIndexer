@@ -3,6 +3,11 @@
 This FAQ is intended to clarify common questions about commercial licensing.
 Commercial licenses are issued by PIVARO LLC.
 
+For current Self-Service pricing, duration, refund policy, and support exclusions,
+see [pricing](https://www.ragvault.net/#pricing) and
+[the November 18, 2026 terms](https://www.ragvault.net/self-service-terms-2026-11-18.html).
+Existing purchases retain their original terms.
+
 If you are unsure about your specific use case, email: hello@ragvault.net
 
 ---
@@ -88,8 +93,11 @@ Contact: hello@ragvault.net
 
 ## 8) Does a commercial license include support or an SLA?
 
-No. PGVectorRAGIndexer is provided as a self-service product.
-Support, consulting, and SLAs are not included unless explicitly agreed in writing.
+No. Current Team and Organization Self-Service offers do not include
+technical support, setup, onboarding, deployment services, or guaranteed
+response times. Any separately negotiated arrangement is governed by its
+specific agreement. For billing, refunds, or license-delivery issues,
+contact hello@ragvault.net.
 
 ---
 

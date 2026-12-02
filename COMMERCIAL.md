@@ -62,39 +62,53 @@ Please contact **hello@ragvault.net** with a description of the project and scop
 
 ---
 
-## Pricing
+## Current Self-Service pricing (new purchases, offer 2026-11-18)
 
-| Tier         | Annual     | One-time (perpetual) | Users    |
-|--------------|------------|----------------------|----------|
-| Community    | Free       | —                    | 1        |
-| Team         | $299/yr    | $499                 | Up to 5  |
-| Organization | $799/yr    | $1,299               | Up to 25 |
-| Enterprise   | Custom     | Custom               | Custom   |
+| Edition | One-time price | Users |
+|---------|----------------|-------|
+| Community | Free | 1 |
+| Team | $499 one-time | Up to 5 |
+| Organization | $1,299 one-time | 25 per license |
 
-> **Need more than 25 users?**  
-> Buy multiple Organization licenses and load all keys into your server — seat limits are combined automatically.  
-> 50 users = 2 × $799/yr = $1,598/yr. 100 users = 4 × $799/yr = $3,196/yr.  
-> No enterprise negotiations, no configuration changes required.
+These Self-Service licenses permit **internal commercial use** of the purchased
+edition for **3,650 days from checkout-session creation** (approximately ten
+years). The exact expiry date is shown in the license email. All updates to the
+purchased edition, **including major-version updates**, are included during
+that term. There is **no automatic renewal**. This is a fixed-term license,
+**not a perpetual license**.
 
-Perpetual licenses include updates for the major version purchased.
-Annual licenses include updates for the duration of the subscription.
+For more than 25 users, load multiple Organization license keys into the same
+server; their seats add together. For example, 50 users require two Organization
+licenses (2 × $1,299 = $2,598 one-time), and 100 users require four
+(4 × $1,299 = $5,196 one-time). Each key retains the term established by its
+own checkout.
 
-Enterprise pricing is handled on a case-by-case basis and is not published.
+**Self-Service excludes** technical support, setup assistance, onboarding calls,
+deployment services, and guaranteed response times. Customers install, operate
+and troubleshoot using the available documentation. For billing, refunds, or
+license-delivery issues, contact hello@ragvault.net.
+
+A **full refund is available on request within 14 days of payment**, without
+deduction of payment-processing fees. Request it using the purchase email and
+receipt. After refund, the customer must stop using that license.
+
+[Current pricing](https://www.ragvault.net/#pricing) · [Versioned Self-Service terms](https://www.ragvault.net/self-service-terms-2026-11-18.html).
+These terms apply only to purchases identified as Self-Service version
+2026-11-18. **Existing customers retain the terms of their original purchases.**
+Other licensing arrangements, if separately agreed, are governed by their own
+contracts; this page does not offer new annual or perpetual Self-Service plans.
 
 ---
 
 ## How to obtain a commercial license
 
-### Self-serve (Team and Organization tiers)
+### Self-Service (Team and Organization)
 
-Purchase a license instantly at **[ragvault.net](https://ragvault.net)**:
-
-1. Choose your tier (Team or Organization) and billing period (annual or one-time)
-2. Complete payment via Stripe
-3. Receive your license key by email within minutes
-4. Paste the key into the desktop app to activate
-
-No sales call, no waiting.
+Choose the edition on the [current pricing page](https://www.ragvault.net/#pricing), read and
+accept the [versioned Self-Service terms](https://www.ragvault.net/self-service-terms-2026-11-18.html), and complete the
+online checkout. The license key is delivered by email; follow the released
+installation instructions to activate it. If delivery fails, contact
+hello@ragvault.net. No sales call is required for the published offers.
 
 ### Enterprise / OEM / Custom
 

@@ -196,4 +196,7 @@ A new "Licenses" sub-tab in the Organization Console (admin-only):
 > **Have more than 25 users?**  
 > Purchase multiple Organization licenses — each covers 25 named users.  
 > Load all keys into your server to combine seat limits automatically.  
-> 50 users = 2 × $799/yr. No enterprise negotiations required.
+> 50 users = 2 × $1,299 = $2,598 one-time for new Self-Service purchases.
+> Each key is fixed-term for 3,650 days from its own checkout, not a recurring
+> or perpetual offer. See the [current terms](https://www.ragvault.net/self-service-terms-2026-11-18.html).
+> Existing purchases retain their original terms.

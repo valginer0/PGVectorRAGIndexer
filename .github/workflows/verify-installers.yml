@@ -63,6 +63,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       
+      - name: Validate release shell assets
+        run: |
+          python3 scripts/validate_shell_assets.py install.command install-linux.sh
+          python3 -m unittest discover -s tests -p test_shell_release_assets.py
+
       - name: Verify Linux Installer (install-linux.sh)
         run: |
           echo "Testing on Ubuntu 24.04 (PEP 668 environment)..."

@@ -1,12 +1,15 @@
 # PGVectorRAGIndexer v2.17.2
 ![MCP Compatible](https://img.shields.io/badge/MCP-compatible-blue)
 
+**RagVault** — Self-hosted, privacy-first document search for individuals and organizations. Index PDFs, Word and Excel documents, presentations, text files, web content, and scanned documents. Find information using keywords or natural-language semantic search. Your documents stay on your own infrastructure.
+
 > **Start here:**
 > - 🟢 **Most Users (Desktop App)**: [INSTALL_DESKTOP_APP.md](INSTALL_DESKTOP_APP.md)
 > - 🏢 **Teams & Organizations**: [DEPLOYMENT.md](docs/DEPLOYMENT.md) — one shared server, many desktop clients
 > - 🔐 **Access Control**: [ACCESS_CONTROL_GUIDE.md](docs/ACCESS_CONTROL_GUIDE.md) — roles, private documents & collections
 > - ⚡ **Quick 5-Minute Setup (Docker)**: [QUICK_START.md](QUICK_START.md)
 > - 🔵 **Usage & API Reference**: [USAGE_GUIDE.md](USAGE_GUIDE.md)
+> - **Developer example**: [Run the scanned-PDF OCR and REST retrieval demo](docs/examples/ragvault-ocr/README.md)
 
 > **Commercial use?**  
 > PGVectorRAGIndexer is free for personal use, education, research, and evaluation.  

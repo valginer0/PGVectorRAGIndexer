@@ -8,7 +8,7 @@ cd "$SCRIPT_DIR"
 usage() {
     cat <<'EOF'
 Usage:
-  ./manage.sh update [prod|dev] [--dry-run]
+  ./manage.sh update [prod|dev] [--version X.Y.Z] [--dry-run]
   ./manage.sh run [--dry-run]
   ./manage.sh release [patch|minor|major|<version>] [--dry-run]
   ./manage.sh help
@@ -25,6 +25,7 @@ DRY_RUN=false
 CHANNEL="dev"
 ACTION="help"
 RELEASE_ARG="patch"
+IMAGE_VERSION=""
 
 if [[ $# -gt 0 ]]; then
     ACTION="$1"
@@ -37,6 +38,10 @@ parse_args() {
             prod|dev)
                 CHANNEL="$1"
                 shift
+                ;;
+            --version)
+                IMAGE_VERSION="${2:?--version requires an image version}"
+                shift 2
                 ;;
             --dry-run)
                 DRY_RUN=true
@@ -73,7 +78,7 @@ compose_update() {
         docker compose -f docker-compose.dev.yml down
         docker compose -f docker-compose.dev.yml up -d --build
     else
-        local image="ghcr.io/valginer0/pgvectorragindexer:latest"
+        local image="ghcr.io/valginer0/pgvectorragindexer:${IMAGE_VERSION:-latest}"
         cat <<EOF >"$env_file"
 APP_IMAGE=$image
 EOF
@@ -159,6 +164,10 @@ invoke_release() {
 case "$ACTION" in
     update)
         parse_args "$@"
+        if [[ -n "$IMAGE_VERSION" && ( "$CHANNEL" != "prod" || ! "$IMAGE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ) ]]; then
+            echo "--version requires a numeric X.Y.Z version and the prod channel." >&2
+            exit 1
+        fi
         compose_update "$CHANNEL" "$DRY_RUN"
         ;;
     run)

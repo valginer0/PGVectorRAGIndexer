@@ -212,3 +212,10 @@ class TestVersionStamps:
         from version import __version__
         assert f"# PGVectorRAGIndexer v{__version__}" in _read("README.md"), \
             f"README title must reference v{__version__}"
+
+
+class TestInstallDesktopAppMd:
+    def test_windows_installer_link_matches_release_asset(self):
+        content = _read("INSTALL_DESKTOP_APP.md")
+        assert "[`PGVectorRAGIndexer.msi`](https://github.com/valginer0/PGVectorRAGIndexer/releases/latest/download/PGVectorRAGIndexer.msi)" in content
+        assert "PGVectorRAGIndexer-Setup.exe" not in content

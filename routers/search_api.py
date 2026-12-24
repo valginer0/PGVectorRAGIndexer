@@ -15,6 +15,7 @@ from api_models import (
     ExportRequest, RestoreRequest, APIErrorResponse
 )
 from services import get_indexer, get_retriever
+from indexing_worker import run_in_indexing_worker
 from retriever_v2 import LanceDBNotReadyError
 from auth import require_api_key, require_admin, require_permission
 from database import get_db_manager, DocumentRepository
@@ -655,7 +656,7 @@ async def delete_document(document_id: str):
     """Delete a document by ID. Requires the documents.delete permission."""
     try:
         idx = get_indexer()
-        if not idx.delete_document(document_id):
+        if not await run_in_indexing_worker(idx.delete_document, document_id):
             from errors import raise_api_error, ErrorCode
             raise_api_error(
                 ErrorCode.DOCUMENT_NOT_FOUND,
@@ -815,6 +816,13 @@ async def bulk_delete_documents(
     delete documents it can see (shared + its own); admins are unrestricted.
     Both stores are scoped to the same visible set so they cannot drift.
     """
+    if request.preview:
+        return _bulk_delete_documents(request, key_record)
+    return await run_in_indexing_worker(_bulk_delete_documents, request, key_record)
+
+
+def _bulk_delete_documents(request: BulkDeleteRequest, key_record: Optional[dict]):
+    """Synchronous body of /documents/bulk-delete (deletes run on the indexing worker)."""
     from document_visibility import (
         visibility_clause_for_key_record,
         search_exclusions_for_key_record,
@@ -860,8 +868,8 @@ async def bulk_delete_documents(
                         get_lancedb_adapter().bulk_delete(lancedb_filters)
                     except Exception as e:
                         logger.error(f"Failed to bulk delete from LanceDB: {e}", exc_info=True)
-                        from retriever_v2 import invalidate_lancedb_cache
-                        invalidate_lancedb_cache()
+                        from retriever_v2 import distrust_lancedb_index
+                        distrust_lancedb_index()
                         raise
 
                 chunks_deleted = repo.bulk_delete(request.filters, visibility=visibility)
@@ -935,6 +943,11 @@ async def restore_documents(request: RestoreRequest):
     count-consistent) — including any pre-existing version a restore had
     overwritten. Re-run the restore after fixing the failure.
     """
+    return await run_in_indexing_worker(_restore_documents, request)
+
+
+def _restore_documents(request: RestoreRequest):
+    """Synchronous body of /documents/restore (runs on the indexing worker)."""
     try:
         db_manager = get_db_manager()
         repo = DocumentRepository(db_manager)
@@ -993,8 +1006,8 @@ async def restore_documents(request: RestoreRequest):
                     repo.delete_document(doc_id)
             except Exception as rollback_err:
                 logger.critical(f"PostgreSQL rollback restore delete failed: {rollback_err}", exc_info=True)
-            from retriever_v2 import invalidate_lancedb_cache
-            invalidate_lancedb_cache()
+            from retriever_v2 import distrust_lancedb_index
+            distrust_lancedb_index()
             raise
         finally:
             if mutation_active:

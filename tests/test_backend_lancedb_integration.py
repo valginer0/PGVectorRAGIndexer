@@ -90,6 +90,7 @@ def _reset_lancedb_readiness_state():
     retriever_v2._lancedb_sync_failure_message = None
     retriever_v2._sync_thread = None
     retriever_v2._lancedb_mutation_count = 0
+    retriever_v2._lancedb_last_known_good = False
 
 
 @pytest.mark.asyncio

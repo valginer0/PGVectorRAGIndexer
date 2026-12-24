@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A document could disappear from the library if the server stopped while a
+  new version of it was being stored.** The old version was deleted in one
+  database transaction and the new one inserted in another, so a crash, a
+  forced stop or a power cut in between left neither. Your original file was
+  never affected, only the indexed copy. Replacing a document is now a single
+  transaction: until it completes, the old version stays in place. The search
+  index is also cleared in an order that makes an interrupted replacement
+  detectable, so it is rebuilt from the database instead of possibly showing
+  the old text
+- **Uploading a large document froze everything else.** Reading, embedding and
+  storing it ran on the server's event loop, so searches and even health checks
+  waited until it was finished. Uploads, `/index`, deletes and restores now run
+  on a background worker, still one at a time and in order. Searches during a
+  replacement use the previous version until the new one is stored
+- An index check that overlaps a write no longer mistakes it for damage and
+  starts a full index rebuild, and searches keep working during back-to-back
+  writes
+- Fresh installs from source failed or could not repair the search index with
+  the newest SQLAlchemy (2.1) and pgvector (0.5) Python packages. Both are now
+  capped to the tested versions. The published Docker images were not affected
+
 ## [2.17.2] - 2026-09-10
 
 ### Fixed

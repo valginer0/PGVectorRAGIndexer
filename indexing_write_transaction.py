@@ -29,9 +29,16 @@ def write_indexed_document(
     """
     Store indexed chunks in PostgreSQL and the derived LanceDB index.
 
-    If replacing an existing document, the old PostgreSQL chunks are backed up
-    and restored if the replacement fails after deletion. LanceDB cleanup is
-    best-effort; count drift then lets the repair sync restore from PostgreSQL.
+    An existing document is replaced in one PostgreSQL transaction, so a crash
+    or a failed insert leaves the old version in place. Its old LanceDB rows are
+    removed just before that transaction commits: if the process then dies before
+    the new rows are written, the two stores differ in count, and the repair sync
+    rebuilds LanceDB from PostgreSQL. (Without this, a replacement with the same
+    number of chunks could leave the old text in LanceDB unnoticed.)
+
+    If LanceDB fails after the commit, the old PostgreSQL chunks are restored
+    from a backup. LanceDB cleanup is best-effort; count drift then lets the
+    repair sync restore it from PostgreSQL.
     """
     chunks = list(chunks_data)
     mutation_active = bool(lancedb_enabled)
@@ -39,19 +46,25 @@ def write_indexed_document(
         from retriever_v2 import begin_lancedb_mutation
         begin_lancedb_mutation()
 
-    postgres_inserted = False
-    old_deleted = False
+    postgres_committed = False
     old_chunks_backup: list[Any] = []
     try:
-        if replace_existing:
-            logger.info("Removing existing document: %s", document_id)
-            old_chunks_backup = repository.get_document_chunks_for_reinsert(document_id)
-            repository.delete_document(document_id)
-            old_deleted = True
-
         logger.info("Storing %s chunks in database...", len(chunks))
-        repository.insert_chunks(chunks)
-        postgres_inserted = True
+        if replace_existing:
+            logger.info("Replacing existing document: %s", document_id)
+            old_chunks_backup = repository.get_document_chunks_for_reinsert(document_id)
+
+            def remove_old_lancedb_rows() -> None:
+                if lancedb_enabled:
+                    from services import get_lancedb_adapter
+                    get_lancedb_adapter().delete_document(document_id)
+
+            repository.replace_document_chunks(
+                document_id, chunks, before_commit=remove_old_lancedb_rows
+            )
+        else:
+            repository.insert_chunks(chunks)
+        postgres_committed = True
 
         if lancedb_enabled:
             from services import get_lancedb_adapter
@@ -90,11 +103,12 @@ def write_indexed_document(
             e,
             exc_info=True,
         )
-        if postgres_inserted or old_deleted:
+        if postgres_committed:
             try:
-                repository.delete_document(document_id)
-                if old_chunks_backup:
-                    repository.insert_chunks(old_chunks_backup)
+                if not old_chunks_backup:
+                    repository.delete_document(document_id)
+                else:
+                    repository.replace_document_chunks(document_id, old_chunks_backup)
                     logger.info(
                         "Restored previous version of document %s (%s chunks) "
                         "after failed replacement",
@@ -118,8 +132,8 @@ def write_indexed_document(
                         document_id,
                         lancedb_err,
                     )
-        from retriever_v2 import invalidate_lancedb_cache
-        invalidate_lancedb_cache()
+        from retriever_v2 import distrust_lancedb_index
+        distrust_lancedb_index()
         raise
     finally:
         if mutation_active:

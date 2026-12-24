@@ -65,9 +65,13 @@ def _check_database_collation():
     try:
         repair_collation_if_needed(db_url)
         services.changes_blocked = None
-    except CollationRepairError as e:
-        logger.error("[init] Changes to documents stay blocked: %s", e)
-        services.changes_blocked = f"Changes are blocked for now. {e}"
+    except Exception as e:
+        if isinstance(e, CollationRepairError):
+            reason = str(e)
+        else:
+            reason = "The database check failed. The server log has the reason."
+        logger.error("[init] Changes to documents stay blocked: %s", e, exc_info=True)
+        services.changes_blocked = f"Changes are blocked for now. {reason}"
         services.recovery_message = services.changes_blocked
 
 

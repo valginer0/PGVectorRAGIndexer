@@ -45,6 +45,9 @@ def run_pg_dump_backup(
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     backup_file = backup_dir / f"{prefix}_{timestamp}.sql"
+    # Renamed when complete, so that a dump cut short, for example by a power
+    # cut, is never mistaken for a backup.
+    partial_file = backup_dir / f"{backup_file.name}.partial"
 
     try:
         parsed = urlparse(db_url)
@@ -58,7 +61,7 @@ def run_pg_dump_backup(
                 "-p", str(parsed.port or 5432),
                 "-U", parsed.username or "rag_user",
                 "-d", parsed.path.lstrip("/") or "rag_vector_db",
-                "-f", str(backup_file),
+                "-f", str(partial_file),
                 "--no-owner",
                 "--no-privileges",
             ],
@@ -69,12 +72,12 @@ def run_pg_dump_backup(
         )
 
         if result.returncode == 0:
+            partial_file.replace(backup_file)
             size_mb = backup_file.stat().st_size / (1024 * 1024)
             logger.info("Backup saved: %s (%.1f MB)", backup_file, size_mb)
             return backup_file
         else:
             logger.warning("pg_dump failed (exit %d): %s", result.returncode, result.stderr)
-            backup_file.unlink(missing_ok=True)
             return None
 
     except FileNotFoundError:
@@ -85,12 +88,12 @@ def run_pg_dump_backup(
         return None
     except subprocess.TimeoutExpired:
         logger.warning("pg_dump timed out after %d seconds — skipping backup", timeout)
-        # Half a dump must not be mistaken for a backup later.
-        backup_file.unlink(missing_ok=True)
         return None
     except Exception as e:
         logger.warning("Backup failed: %s", e)
         return None
+    finally:
+        partial_file.unlink(missing_ok=True)
 
 
 def rotate_backups(

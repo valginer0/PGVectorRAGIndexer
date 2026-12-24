@@ -17,7 +17,6 @@ version, so an interrupted repair is started again on the next start.
 import logging
 import time
 from contextlib import contextmanager
-from typing import List
 
 import psycopg2
 from psycopg2 import sql
@@ -49,39 +48,56 @@ def _connect(db_url: str, dbname: str = None):
         conn.close()
 
 
-def _wait_for_database(db_url: str, attempts: int = 15, delay: float = 2.0) -> None:
-    """A new database container accepts connections a little after it starts."""
+def _wait_for_database(db_url: str, attempts: int, delay: float = 2.0) -> None:
+    """After a power cut, a database can need minutes to accept connections."""
     for attempt in range(1, attempts + 1):
         try:
             with _connect(db_url):
                 return
-        except psycopg2.OperationalError:
-            if attempt == attempts:
+        except psycopg2.OperationalError as e:
+            # Waiting doesn't help against a wrong password.
+            if attempt == attempts or "authentication failed" in str(e):
                 raise
+            if attempt == 1:
+                logger.info("[collation] Waiting for the database: %s", e)
             time.sleep(delay)
 
 
-def _mismatched_databases(cur) -> List[str]:
-    """This database and the two maintenance databases, if their version is old.
-
-    ``template1`` matters too: with an old version recorded there, CREATE
-    DATABASE fails, and restoring a backup needs it. The current database comes
-    last, so its version is recorded only when everything else is done.
-    """
+def _needs_repair(cur) -> bool:
     cur.execute(
-        """
-        SELECT datname FROM pg_database
-        WHERE datname IN (current_database(), 'postgres', 'template1')
-          AND datallowconn
-          AND datcollversion <> pg_database_collation_actual_version(oid)
-        ORDER BY datname = current_database(), datname
-        """
+        "SELECT datcollversion <> pg_database_collation_actual_version(oid) "
+        "FROM pg_database WHERE datname = current_database()"
     )
-    return [row[0] for row in cur.fetchall()]
+    return bool(cur.fetchone()[0])
+
+
+def _refresh_version(cur, name: str) -> None:
+    cur.execute(
+        sql.SQL("ALTER DATABASE {} REFRESH COLLATION VERSION").format(sql.Identifier(name))
+    )
+
+
+def _repair_maintenance_databases(db_url: str) -> None:
+    """Do the same for ``postgres`` and ``template1``, as far as possible.
+
+    With an old version recorded in ``template1``, CREATE DATABASE fails, and
+    restoring a backup needs it. They hold no documents, so a failure here is
+    no reason to refuse changes.
+    """
+    for name in ("postgres", "template1"):
+        try:
+            with _connect(db_url, name) as cur:
+                if _needs_repair(cur):
+                    _rebuild_indexes(cur)
+                    _refresh_version(cur, name)
+        except psycopg2.Error as e:
+            logger.warning("[collation] Could not update database %s: %s", name, e)
 
 
 def _rebuild_indexes(cur) -> int:
     """Rebuild every index except the vector ones, which don't sort text.
+
+    The schema uses no named collations, so only the database's own counts.
 
     System catalogs are left out because they don't use the system's rules.
     """
@@ -111,6 +127,8 @@ def _rebuild_indexes(cur) -> int:
 def _back_up(db_url: str) -> str:
     from auto_backup import rotate_backups, run_pg_dump_backup
 
+    # Before the new one, so that repeated attempts don't fill the disk.
+    rotate_backups(prefix=BACKUP_PREFIX, keep=1)
     backup = run_pg_dump_backup(
         db_url, prefix=BACKUP_PREFIX, timeout=BACKUP_TIMEOUT_SECONDS
     )
@@ -120,8 +138,29 @@ def _back_up(db_url: str) -> str:
             "it failed, so nothing was changed. Check the free disk space, then "
             f"restart RagVault. {GUIDE}"
         )
-    rotate_backups(prefix=BACKUP_PREFIX, keep=2)
     return backup.name
+
+
+def _repair_documents_database(db_url: str) -> bool:
+    with _connect(db_url) as cur:
+        if not _needs_repair(cur):
+            return False
+        cur.execute("SELECT pg_advisory_lock(%s)", (REPAIR_LOCK_ID,))
+        # Another server process may have made the repair while we waited.
+        if not _needs_repair(cur):
+            return False
+
+        logger.warning(
+            "[collation] The database system's text sorting rules changed. "
+            "Backing up and rebuilding the text indexes. Changes to documents "
+            "wait until this is done."
+        )
+        backup = _back_up(db_url)
+        count = _rebuild_indexes(cur)
+        cur.execute("SELECT current_database()")
+        _refresh_version(cur, cur.fetchone()[0])
+        logger.info("[collation] %d indexes rebuilt. Backup: %s", count, backup)
+        return True
 
 
 def repair_collation_if_needed(db_url: str) -> bool:
@@ -131,51 +170,35 @@ def repair_collation_if_needed(db_url: str) -> bool:
     Raises CollationRepairError if the database still needs one.
     """
     try:
-        _wait_for_database(db_url)
-        with _connect(db_url) as cur:
-            if not _mismatched_databases(cur):
-                return False
-            cur.execute("SELECT pg_advisory_lock(%s)", (REPAIR_LOCK_ID,))
-            # Another server process may have made the repair while we waited.
-            databases = _mismatched_databases(cur)
-            if not databases:
-                return False
-
-            logger.warning(
-                "[collation] The database system's text sorting rules changed. "
-                "Backing up and rebuilding the text indexes. Changes to documents "
-                "wait until this is done."
-            )
-            backup = _back_up(db_url)
-            for name in databases:
-                with _connect(db_url, name) as work:
-                    count = _rebuild_indexes(work)
-                    work.execute(
-                        sql.SQL("ALTER DATABASE {} REFRESH COLLATION VERSION").format(
-                            sql.Identifier(name)
-                        )
-                    )
-                logger.info("[collation] %s: %d indexes rebuilt", name, count)
-            logger.info("[collation] Repair complete. Backup: %s", backup)
-            return True
+        _wait_for_database(db_url, attempts=150)
+    except psycopg2.Error as e:
+        logger.error("[collation] Database not reachable: %s", e)
+        raise CollationRepairError(
+            "The database could not be reached. Check that it is running, then "
+            "restart RagVault."
+        ) from e
+    try:
+        repaired = _repair_documents_database(db_url)
     except (psycopg2.Error, OSError) as e:
         logger.error("[collation] Repair failed: %s", e)
         raise CollationRepairError(
             "The database's text indexes could not be checked or rebuilt. Your "
             "documents were not changed, and searching still works. The server log "
-            f"has the reason. Restart RagVault to try again. {GUIDE}"
+            f"has the reason. {GUIDE}"
         ) from e
+    _repair_maintenance_databases(db_url)
+    return repaired
 
 
 def collation_warning(db_url: str) -> str:
     """For a database RagVault doesn't manage: what to tell its owner, or ''."""
     try:
+        _wait_for_database(db_url, attempts=15)
         with _connect(db_url) as cur:
-            databases = _mismatched_databases(cur)
+            if not _needs_repair(cur):
+                return ""
     except psycopg2.Error as e:
         logger.warning("[collation] Could not check the database: %s", e)
-        return ""
-    if not databases:
         return ""
     return (
         "The text sorting rules of your database server changed, so its text "

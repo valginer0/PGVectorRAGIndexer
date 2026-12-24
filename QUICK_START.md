@@ -1,4 +1,4 @@
-# Quick Start Guide - PGVectorRAGIndexer v2.17.2
+# Quick Start Guide - PGVectorRAGIndexer v2.17.3
 
 Get up and running in 5 minutes!
 > 🔒 **Network safety tip**
@@ -6,7 +6,7 @@ Get up and running in 5 minutes!
 > This helps prevent other users on the same network from accessing local services.
 > For home or private networks, this is not a concern.
 
-## 🆕 What's New in v2.17.2
+## 🆕 What's New in v2.17.3
 
 - **Safe Document Replacement**: If the server stops while a new version of a document is being stored, the previous version stays in place.
 - **Private Documents Stay Private**: Replacing a document keeps its owner and visibility. On older versions, replacing a private document made it visible to all users; if you use accounts, check the documents you had marked private.

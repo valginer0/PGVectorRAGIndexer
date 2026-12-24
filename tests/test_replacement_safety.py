@@ -424,9 +424,24 @@ def test_failed_postgres_write_leaves_no_marker(marker_adapter, monkeypatch):
     marker_adapter.upsert_document.assert_not_called()
 
 
-def test_failed_lancedb_write_leaves_the_marker(marker_adapter, monkeypatch):
+def test_lost_connection_during_commit_leaves_the_marker(marker_adapter, monkeypatch):
+    """The write reports a failure, but PostgreSQL has stored the new version."""
     repo = _repo_with_existing()
-    marker_adapter.upsert_document.side_effect = RuntimeError("LanceDB disk full")
+    _failing_replacement(repo)
+    repo.get_document_chunks_for_reinsert.side_effect = [
+        BACKUP_CHUNKS, [("doc-1", 0, "new", "t.txt", [0.1], {})],
+    ]
+
+    with pytest.raises(RuntimeError):
+        _write_replacement(repo, marker_adapter, monkeypatch)
+
+    assert len(marker_adapter.interrupted_replacements()) == 1
+
+
+@pytest.mark.parametrize("failing_step", ["upsert_document", "rebuild_fts_index"])
+def test_failed_lancedb_write_leaves_the_marker(marker_adapter, monkeypatch, failing_step):
+    repo = _repo_with_existing()
+    getattr(marker_adapter, failing_step).side_effect = RuntimeError("LanceDB disk full")
 
     with pytest.raises(RuntimeError):
         _write_replacement(repo, marker_adapter, monkeypatch)
@@ -497,6 +512,17 @@ def test_replace_document_chunks_rolls_back_on_failure(db_manager):
         repo.replace_document_chunks("doc-1", duplicate_index)
 
     assert _db_texts(repo) == ["old 0", "old 1", "old 2"]
+
+
+@pytest.mark.database
+def test_document_deleted_meanwhile_is_not_brought_back(db_manager):
+    from database import DatabaseError, DocumentRepository
+
+    repo = DocumentRepository(db_manager)
+    with pytest.raises(DatabaseError, match="no longer exists"):
+        repo.replace_document_chunks("doc-1", _db_chunks("new", 2))
+
+    assert _db_texts(repo) == []
 
 
 @pytest.mark.database

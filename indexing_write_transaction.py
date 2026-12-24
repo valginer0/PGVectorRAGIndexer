@@ -112,9 +112,10 @@ def _write_indexed_document(
                 aggregated_text=aggregated_text,
                 doc_metadata=doc_metadata,
             )
-            lancedb_adapter.clear_markers(markers)
             if rebuild_fts:
                 lancedb_adapter.rebuild_fts_index(parent_only=True)
+            # Last, because a failure above rolls PostgreSQL back to the old version.
+            lancedb_adapter.clear_markers(markers)
 
         from retriever_v2 import invalidate_lancedb_cache
         invalidate_lancedb_cache()
@@ -126,6 +127,8 @@ def _write_indexed_document(
             e,
             exc_info=True,
         )
+        from retriever_v2 import distrust_lancedb_index
+        distrust_lancedb_index()
         if postgres_committed:
             try:
                 if not old_chunks_backup:
@@ -156,13 +159,27 @@ def _write_indexed_document(
                         lancedb_err,
                     )
         elif markers:
-            # PostgreSQL rolled back and LanceDB was not touched: nothing to repair.
-            from services import get_lancedb_adapter
-            get_lancedb_adapter().clear_markers(markers)
-        from retriever_v2 import distrust_lancedb_index
-        distrust_lancedb_index()
+            _clear_markers_if_unchanged(repository, document_id, old_chunks_backup, markers)
         raise
     finally:
         if mutation_active:
             from retriever_v2 import end_lancedb_mutation
             end_lancedb_mutation()
+
+
+def _clear_markers_if_unchanged(
+    repository: Any, document_id: str, old_chunks: list[Any], markers: list[Any]
+) -> None:
+    """Drop the markers of a failed replacement if PostgreSQL has the old version.
+
+    Usually it was rolled back, and LanceDB was not touched. But if the connection
+    broke during the commit, the new version may be stored. Then, or if that can't
+    be checked, the markers stay and the index is rebuilt.
+    """
+    try:
+        current = repository.get_document_chunks_for_reinsert(document_id)
+        if [row[:3] for row in current] == [row[:3] for row in old_chunks]:
+            from services import get_lancedb_adapter
+            get_lancedb_adapter().clear_markers(markers)
+    except Exception as e:
+        logger.warning("Could not check document %s after a failed write: %s", document_id, e)

@@ -586,8 +586,10 @@ class OfficeDocumentLoader(DocumentLoader):
                 subprocess.run(
                     cmd,
                     check=True,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
+                    # Not pipes: LibreOffice starts a child that could keep them
+                    # open and block this call even after the timeout.
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
                     timeout=DOC_CONVERSION_TIMEOUT_SECONDS,
                 )
             except Exception as exc:

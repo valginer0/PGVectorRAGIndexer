@@ -8,6 +8,8 @@ URI indexer and HTTP upload route cannot drift on safety-critical behavior.
 import logging
 from typing import Any, Iterable, Optional
 
+from indexing_worker import index_write_lock
+
 logger = logging.getLogger(__name__)
 
 
@@ -30,17 +32,41 @@ def write_indexed_document(
     Store indexed chunks in PostgreSQL and the derived LanceDB index.
 
     An existing document is replaced in one PostgreSQL transaction, so a crash
-    or a failed insert leaves the old version in place. Its old LanceDB rows are
-    removed just before that transaction commits: if the process then dies before
-    the new rows are written, the two stores differ in count, and the repair sync
-    rebuilds LanceDB from PostgreSQL. (Without this, a replacement with the same
-    number of chunks could leave the old text in LanceDB unnoticed.)
+    or a failed insert leaves the old version in place. LanceDB keeps serving the
+    old version until PostgreSQL has the new one. A marker on disk covers the
+    time in between: if the process dies there, the marker is still present after
+    the restart and the repair sync rebuilds LanceDB from PostgreSQL.
 
     If LanceDB fails after the commit, the old PostgreSQL chunks are restored
-    from a backup. LanceDB cleanup is best-effort; count drift then lets the
-    repair sync restore it from PostgreSQL.
+    from a backup, and the marker stays so that the index is rebuilt.
     """
-    chunks = list(chunks_data)
+    with index_write_lock:
+        _write_indexed_document(
+            repository=repository,
+            document_id=document_id,
+            source_uri=source_uri,
+            chunks=list(chunks_data),
+            doc_metadata=doc_metadata,
+            replace_existing=replace_existing,
+            lancedb_enabled=lancedb_enabled,
+            rebuild_fts=rebuild_fts,
+            operation_label=operation_label,
+        )
+
+
+def _write_indexed_document(
+    *,
+    repository: Any,
+    document_id: str,
+    source_uri: str,
+    chunks: list[ChunkTuple],
+    doc_metadata: dict[str, Any],
+    replace_existing: bool,
+    lancedb_enabled: bool,
+    rebuild_fts: bool,
+    operation_label: str,
+) -> None:
+    """Body of write_indexed_document(), run while holding the write lock."""
     mutation_active = bool(lancedb_enabled)
     if mutation_active:
         from retriever_v2 import begin_lancedb_mutation
@@ -48,20 +74,16 @@ def write_indexed_document(
 
     postgres_committed = False
     old_chunks_backup: list[Any] = []
+    markers: list[Any] = []
     try:
         logger.info("Storing %s chunks in database...", len(chunks))
         if replace_existing:
             logger.info("Replacing existing document: %s", document_id)
             old_chunks_backup = repository.get_document_chunks_for_reinsert(document_id)
-
-            def remove_old_lancedb_rows() -> None:
-                if lancedb_enabled:
-                    from services import get_lancedb_adapter
-                    get_lancedb_adapter().delete_document(document_id)
-
-            repository.replace_document_chunks(
-                document_id, chunks, before_commit=remove_old_lancedb_rows
-            )
+            if lancedb_enabled:
+                from services import get_lancedb_adapter
+                markers.append(get_lancedb_adapter().mark_replacement_started())
+            repository.replace_document_chunks(document_id, chunks)
         else:
             repository.insert_chunks(chunks)
         postgres_committed = True
@@ -90,6 +112,7 @@ def write_indexed_document(
                 aggregated_text=aggregated_text,
                 doc_metadata=doc_metadata,
             )
+            lancedb_adapter.clear_markers(markers)
             if rebuild_fts:
                 lancedb_adapter.rebuild_fts_index(parent_only=True)
 
@@ -132,6 +155,10 @@ def write_indexed_document(
                         document_id,
                         lancedb_err,
                     )
+        elif markers:
+            # PostgreSQL rolled back and LanceDB was not touched: nothing to repair.
+            from services import get_lancedb_adapter
+            get_lancedb_adapter().clear_markers(markers)
         from retriever_v2 import distrust_lancedb_index
         distrust_lancedb_index()
         raise

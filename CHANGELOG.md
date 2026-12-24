@@ -13,15 +13,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   database transaction and the new one inserted in another, so a crash, a
   forced stop or a power cut in between left neither. Your original file was
   never affected, only the indexed copy. Replacing a document is now a single
-  transaction: until it completes, the old version stays in place. The search
-  index is also cleared in an order that makes an interrupted replacement
-  detectable, so it is rebuilt from the database instead of possibly showing
-  the old text
+  transaction: until it completes, the old version stays in place. A marker on
+  disk also records replacements that were interrupted before the search index
+  was updated, so the index is rebuilt instead of possibly showing the old text
+- **Replacing a private document made it visible to all users.** The new version
+  was stored with the default "shared" visibility. A replaced document now keeps
+  its owner and visibility, also when an admin replaces it. This affects only
+  installations with user accounts. Documents that were replaced after being
+  marked private should be checked and marked private again
 - **Uploading a large document froze everything else.** Reading, embedding and
   storing it ran on the server's event loop, so searches and even health checks
-  waited until it was finished. Uploads, `/index`, deletes and restores now run
-  on a background worker, still one at a time and in order. Searches during a
-  replacement use the previous version until the new one is stored
+  waited until it was finished. Uploads, `/index`, deletes, restores and manual
+  folder scans now run on a background worker, still one at a time and in order.
+  Searches during a replacement use the previous version until the new one is
+  stored
+- Loading a web page (30 s) and converting an old `.doc` file (3 minutes) now
+  have a time limit, so one stuck document can no longer hold up all uploads
 - An index check that overlaps a write no longer mistakes it for damage and
   starts a full index rebuild, and searches keep working during back-to-back
   writes

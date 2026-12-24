@@ -322,6 +322,7 @@ class DocumentRetriever:
         try:
             from services import get_lancedb_adapter
             lancedb_adapter = get_lancedb_adapter()
+            interrupted = len(lancedb_adapter.interrupted_replacements())
             lancedb_stats = lancedb_adapter.get_statistics()
             lancedb_docs = lancedb_stats.get("total_documents", 0)
             lancedb_chunks = lancedb_stats.get("total_chunks", 0)
@@ -348,12 +349,15 @@ class DocumentRetriever:
                 # sync_postgres_to_lancedb(force=True) drops and recreates the
                 # tables before syncing, so the existing repair path converges on an
                 # empty index for this case without further changes.
-                if pg_docs != lancedb_docs or pg_chunks != lancedb_chunks:
+                # So is a replacement that never finished: the counts can be equal
+                # while LanceDB still has the old text.
+                if interrupted or pg_docs != lancedb_docs or pg_chunks != lancedb_chunks:
                     drift_signature = (pg_docs, pg_chunks, lancedb_docs, lancedb_chunks)
                     _lancedb_current_drift_signature = drift_signature
                     logger.warning(
                         f"LanceDB drift/not ready detected! PostgreSQL has {pg_docs} docs ({pg_chunks} chunks), "
-                        f"LanceDB has {lancedb_docs} docs ({lancedb_chunks} chunks)."
+                        f"LanceDB has {lancedb_docs} docs ({lancedb_chunks} chunks), "
+                        f"{interrupted} interrupted replacements."
                     )
                     _lancedb_cached_ready = False
                     _lancedb_last_known_good = False

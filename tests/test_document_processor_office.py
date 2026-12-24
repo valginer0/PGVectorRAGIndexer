@@ -15,7 +15,8 @@ def test_convert_doc_to_docx_uses_libreoffice(monkeypatch, tmp_path):
     fake_binary.write_text("")
     monkeypatch.setenv("LIBREOFFICE_PATH", str(fake_binary))
 
-    def fake_run(cmd, check, stdout, stderr):
+    def fake_run(cmd, check, stdout, stderr, timeout):
+        assert timeout > 0
         output_dir = Path(cmd[cmd.index("--outdir") + 1])
         expected = output_dir / (Path(cmd[-1]).stem + ".docx")
         expected.write_text("converted")

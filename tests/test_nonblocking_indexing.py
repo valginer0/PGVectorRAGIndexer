@@ -185,6 +185,7 @@ def readiness(monkeypatch):
         "_lancedb_cached_status": None,
         "_lancedb_current_drift_signature": None,
         "_lancedb_failed_sync_signature": None,
+        "_lancedb_sync_failure_message": None,
         "_lancedb_mutation_count": 0,
         "_lancedb_last_known_good": False,
     }.items():
@@ -246,6 +247,42 @@ def test_check_that_overlaps_a_write_does_not_report_drift(readiness, check_fail
 def test_interrupted_replacement_is_drift_even_if_the_counts_match(readiness):
     readiness.adapter.interrupted_replacements.return_value = ["marker"]
     assert readiness.retriever.check_readiness() == "NOT_READY"
+
+
+def _patch_sync(monkeypatch, sync):
+    import scripts.sync_lancedb
+
+    monkeypatch.setattr(scripts.sync_lancedb, "sync_postgres_to_lancedb", sync)
+
+
+def test_rebuild_waits_for_a_running_write(readiness, monkeypatch):
+    from indexing_worker import index_write_lock
+
+    synced = threading.Event()
+    _patch_sync(monkeypatch, lambda force: synced.set())
+
+    with index_write_lock:
+        rebuild = threading.Thread(target=readiness.retriever._run_background_sync)
+        rebuild.start()
+        assert not synced.wait(0.2)
+    rebuild.join(5)
+    assert synced.is_set()
+
+
+@pytest.mark.parametrize("sync_fails", [False, True])
+def test_rebuild_clears_markers_only_if_it_succeeds(readiness, monkeypatch, sync_fails):
+    def sync(force):
+        if sync_fails:
+            raise RuntimeError("did not converge")
+
+    _patch_sync(monkeypatch, sync)
+    readiness.adapter.interrupted_replacements.return_value = ["marker"]
+    readiness.retriever._run_background_sync((1, 5, 1, 5))
+
+    if sync_fails:
+        readiness.adapter.clear_markers.assert_not_called()
+    else:
+        readiness.adapter.clear_markers.assert_called_once_with(["marker"])
 
 
 def test_index_is_not_trusted_after_a_postgres_delete_fails(readiness, monkeypatch):

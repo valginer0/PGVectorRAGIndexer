@@ -1,7 +1,7 @@
 """
 Integration tests for Alembic migrations using testcontainers.
 
-These tests spin up a real pgvector/pgvector:pg16 Docker container
+These tests spin up a real pgvector/pgvector:pg16-trixie Docker container
 and validate migrations against it. Requires Docker to be running.
 
 Run with:
@@ -45,11 +45,11 @@ pytestmark = [
 def pg_container():
     """Spin up a pgvector PostgreSQL container for the test module.
 
-    Uses pgvector/pgvector:pg16 — the same image used in production.
+    Uses pgvector/pgvector:pg16-trixie — the same image used in production.
     Container is created once per module and torn down after all tests complete.
     """
     with PostgresContainer(
-        image="pgvector/pgvector:pg16",
+        image="pgvector/pgvector:pg16-trixie",
         username="test_user",
         password="test_password",
         dbname="test_rag_db",

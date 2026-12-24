@@ -198,6 +198,9 @@ def lookup_api_key(key_hash: str) -> Optional[dict]:
 
 def update_last_used(key_id: int) -> None:
     """Update the last_used_at timestamp for a key."""
+    import services
+    if services.changes_blocked:  # an update can also write to the text indexes
+        return
     try:
         with _get_db_connection() as conn:
             cursor = conn.cursor()

@@ -454,6 +454,8 @@ class DocumentRepository:
         before the commit, PostgreSQL keeps the old version. The document keeps
         its owner and visibility, so a private document stays private.
 
+        Raises an error if the document no longer exists.
+
         Args:
             document_id: Document identifier
             chunks: New chunks, in the insert_chunks() tuple format
@@ -468,6 +470,10 @@ class DocumentRepository:
                 (document_id,),
             )
             old_rows = cursor.fetchall()
+            if not old_rows:
+                # Deleted while its new version was being prepared. Storing it now
+                # would bring it back, without its owner and as a shared document.
+                raise QueryError(f"Document {document_id} no longer exists; not replaced")
             owner_id = next((owner for owner, _ in old_rows if owner), None)
             is_private = any(visibility == 'private' for _, visibility in old_rows)
             access = (owner_id, 'private' if is_private else 'shared')

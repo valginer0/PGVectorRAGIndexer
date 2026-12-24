@@ -230,7 +230,9 @@ _lancedb_sync_failure_message: Optional[str] = None
 # (storage/permission corruption etc.) — lets the failed-sync guard suppress
 # endless repair-sync relaunches for a persistently broken state.
 _UNKNOWN_READINESS_SIGNATURE: Tuple[int, int, int, int] = (-1, -1, -1, -1)
-_lancedb_mutation_lock = threading.Lock()
+# Guards the mutation counters and the readiness flags: writes run on background
+# threads while searches read these on the event loop.
+_lancedb_mutation_lock = threading.RLock()
 _lancedb_mutation_count = 0
 # Incremented whenever a mutation starts, so a readiness check can tell that the
 # stores changed while it was counting them.
@@ -243,16 +245,18 @@ _lancedb_last_known_good = False
 def invalidate_lancedb_cache():
     """Invalidate the cached LanceDB readiness/drift status."""
     global _lancedb_cache_dirty, _lancedb_cached_status
-    _lancedb_cache_dirty = True
-    _lancedb_cached_status = None
+    with _lancedb_mutation_lock:
+        _lancedb_cache_dirty = True
+        _lancedb_cached_status = None
     logger.info("LanceDB readiness cache invalidated.")
 
 
 def distrust_lancedb_index() -> None:
     """Invalidate readiness after a FAILED write: the stores may now differ."""
     global _lancedb_last_known_good
-    _lancedb_last_known_good = False
-    invalidate_lancedb_cache()
+    with _lancedb_mutation_lock:
+        _lancedb_last_known_good = False
+        invalidate_lancedb_cache()
 
 
 def begin_lancedb_mutation() -> None:
@@ -268,7 +272,8 @@ def end_lancedb_mutation() -> None:
     global _lancedb_mutation_count
     with _lancedb_mutation_lock:
         _lancedb_mutation_count = max(0, _lancedb_mutation_count - 1)
-    invalidate_lancedb_cache()
+        # In the same step, so no search sees "no write running" with old flags.
+        invalidate_lancedb_cache()
 
 
 def _lancedb_mutation_in_progress() -> bool:
@@ -303,21 +308,22 @@ class DocumentRetriever:
         global _lancedb_sync_failure_message
         global _lancedb_last_known_good
 
-        generation = _lancedb_mutation_generation
-        if _lancedb_mutation_in_progress():
-            # Serve the last known-good LanceDB index during ordinary ingestion/delete
-            # mutations. If readiness was not yet established, block without kicking off
-            # a whole-corpus repair sync for this expected transient drift.
-            if _lancedb_last_known_good or (not _lancedb_cache_dirty and _lancedb_cached_ready):
-                return "READY"
-            return "MUTATING"
+        with _lancedb_mutation_lock:
+            generation = _lancedb_mutation_generation
+            if _lancedb_mutation_in_progress():
+                # Serve the last known-good LanceDB index during ordinary ingestion/delete
+                # mutations. If readiness was not yet established, block without kicking off
+                # a whole-corpus repair sync for this expected transient drift.
+                if _lancedb_last_known_good or (not _lancedb_cache_dirty and _lancedb_cached_ready):
+                    return "READY"
+                return "MUTATING"
 
-        if not _lancedb_cache_dirty:
-            # Return the exact cached status so a FAILED state persists instead of
-            # decaying to NOT_READY (which would hide "manual repair required").
-            if _lancedb_cached_status is not None:
-                return _lancedb_cached_status
-            return "READY" if _lancedb_cached_ready else "NOT_READY"
+            if not _lancedb_cache_dirty:
+                # Return the exact cached status so a FAILED state persists instead of
+                # decaying to NOT_READY (which would hide "manual repair required").
+                if _lancedb_cached_status is not None:
+                    return _lancedb_cached_status
+                return "READY" if _lancedb_cached_ready else "NOT_READY"
 
         try:
             from services import get_lancedb_adapter
@@ -382,22 +388,23 @@ class DocumentRetriever:
                 _lancedb_cached_status = "READY"
                 return "READY"
         except Exception as e:
-            if generation != _lancedb_mutation_generation:
-                # A write started during the check; let the next check decide.
-                logger.warning(f"LanceDB status check overlapped a write: {e}")
-                return "READY" if _lancedb_last_known_good else "MUTATING"
-            # Record a sentinel drift signature so a repair sync that fails for
-            # this broken state is not relaunched on every readiness check.
-            _lancedb_current_drift_signature = _UNKNOWN_READINESS_SIGNATURE
-            _lancedb_last_known_good = False
-            if _lancedb_failed_sync_signature == _UNKNOWN_READINESS_SIGNATURE:
-                logger.error(
-                    "LanceDB readiness check keeps failing and a repair sync already "
-                    f"failed; manual intervention required: {e}"
-                )
-                return "FAILED"
-            logger.warning(f"Error checking LanceDB status, treating as NOT_READY: {e}")
-            return "NOT_READY"
+            with _lancedb_mutation_lock:
+                if generation != _lancedb_mutation_generation:
+                    # A write started during the check; let the next check decide.
+                    logger.warning(f"LanceDB status check overlapped a write: {e}")
+                    return "READY" if _lancedb_last_known_good else "MUTATING"
+                # Record a sentinel drift signature so a repair sync that fails for
+                # this broken state is not relaunched on every readiness check.
+                _lancedb_current_drift_signature = _UNKNOWN_READINESS_SIGNATURE
+                _lancedb_last_known_good = False
+                if _lancedb_failed_sync_signature == _UNKNOWN_READINESS_SIGNATURE:
+                    logger.error(
+                        "LanceDB readiness check keeps failing and a repair sync already "
+                        f"failed; manual intervention required: {e}"
+                    )
+                    return "FAILED"
+                logger.warning(f"Error checking LanceDB status, treating as NOT_READY: {e}")
+                return "NOT_READY"
 
     def _trigger_self_healing_sync(self) -> None:
         """Trigger background self-healing sync if not already running."""

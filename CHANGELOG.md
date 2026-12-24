@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waited until it was finished. Uploads, `/index`, deletes, restores and manual
   folder scans now run on a background worker, still one at a time and in order.
   Searches during a replacement use the previous version until the new one is
-  stored
+  stored; only during the final switch, a few hundredths of a second, can the
+  document be missing from a search
 - Loading a web page (30 s) and converting an old `.doc` file (3 minutes) now
   have a time limit, so one stuck document can no longer hold up all uploads
 - An index check that overlaps a write no longer mistakes it for damage and

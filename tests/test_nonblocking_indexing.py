@@ -193,6 +193,7 @@ def readiness(monkeypatch):
     in_sync = {"total_documents": 1, "total_chunks": 5}
     adapter = MagicMock()
     adapter.get_statistics.return_value = dict(in_sync)
+    adapter.interrupted_replacements.return_value = []
     monkeypatch.setattr("services.get_lancedb_adapter", lambda: adapter)
     retriever = retriever_v2.DocumentRetriever.__new__(retriever_v2.DocumentRetriever)
     retriever.repository = MagicMock()
@@ -240,3 +241,59 @@ def test_check_that_overlaps_a_write_does_not_report_drift(readiness, check_fail
         "total_documents": 1, "total_chunks": 9,
     }
     assert readiness.retriever.check_readiness() == "NOT_READY"
+
+
+def test_interrupted_replacement_is_drift_even_if_the_counts_match(readiness):
+    readiness.adapter.interrupted_replacements.return_value = ["marker"]
+    assert readiness.retriever.check_readiness() == "NOT_READY"
+
+
+def test_index_is_not_trusted_after_a_postgres_delete_fails(readiness, monkeypatch):
+    from indexer_v2 import DocumentIndexer
+
+    assert readiness.retriever.check_readiness() == "READY"
+    indexer = DocumentIndexer.__new__(DocumentIndexer)
+    indexer.config = SimpleNamespace(retrieval=SimpleNamespace(lancedb_enabled=True))
+    indexer.repository = MagicMock()
+    indexer.repository.delete_document.side_effect = RuntimeError("statement timeout")
+
+    with pytest.raises(RuntimeError):
+        indexer.delete_document("doc-1")
+
+    readiness.adapter.delete_document.assert_called_once_with("doc-1")
+    assert retriever_v2._lancedb_last_known_good is False
+
+
+# ---------------------------------------------------------------------------
+# Ownership changes
+# ---------------------------------------------------------------------------
+
+
+async def test_ownership_transfer_waits_for_a_running_replacement(monkeypatch):
+    """Otherwise a replacement that was allowed earlier could undo the transfer."""
+    import routers.visibility_api as mod
+
+    order = []
+    release = threading.Event()
+    monkeypatch.setattr(
+        "document_visibility.transfer_ownership", lambda *a: order.append("transfer") or 1
+    )
+    monkeypatch.setattr("activity_log.log_activity", lambda *a, **kw: None)
+
+    async def body():
+        return {"new_owner_id": "u2"}
+
+    def replacement():
+        assert release.wait(5)
+        order.append("replacement")
+
+    running = asyncio.create_task(run_in_indexing_worker(replacement))
+    await asyncio.sleep(0)
+    transfer = asyncio.create_task(
+        mod.transfer_document_ownership_endpoint("doc-1", SimpleNamespace(json=body))
+    )
+    await asyncio.sleep(0.05)
+    release.set()
+    await asyncio.gather(running, transfer)
+
+    assert order == ["replacement", "transfer"]

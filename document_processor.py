@@ -575,6 +575,8 @@ class OfficeDocumentLoader(DocumentLoader):
             output_dir = Path(tmpdir)
             cmd = [
                 command,
+                # Own profile: one left locked by a killed run would block later ones.
+                f"-env:UserInstallation={(output_dir / 'profile').as_uri()}",
                 "--headless",
                 "--convert-to",
                 "docx",

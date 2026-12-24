@@ -1002,14 +1002,14 @@ def _restore_documents(request: RestoreRequest):
             invalidate_lancedb_cache()
         except Exception as e:
             logger.error(f"Failed to restore documents to LanceDB-backed stores: {e}. Rolling back PostgreSQL if needed...", exc_info=True)
+            from retriever_v2 import distrust_lancedb_index
+            distrust_lancedb_index()
             try:
                 doc_ids = set(chunk["document_id"] for chunk in request.backup_data)
                 for doc_id in doc_ids:
                     repo.delete_document(doc_id)
             except Exception as rollback_err:
                 logger.critical(f"PostgreSQL rollback restore delete failed: {rollback_err}", exc_info=True)
-            from retriever_v2 import distrust_lancedb_index
-            distrust_lancedb_index()
             raise
         finally:
             if mutation_active:

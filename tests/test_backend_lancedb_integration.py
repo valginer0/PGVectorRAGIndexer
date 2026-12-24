@@ -57,6 +57,15 @@ class _FakeAdapter:
         self.bulk_deletes.append(filters)
         return 1
 
+    def mark_replacement_started(self):
+        return "marker"
+
+    def interrupted_replacements(self):
+        return []
+
+    def clear_markers(self, markers):
+        pass
+
     def get_statistics(self):
         return {
             "total_documents": len(self.upserts),
@@ -90,6 +99,7 @@ def _reset_lancedb_readiness_state():
     retriever_v2._lancedb_sync_failure_message = None
     retriever_v2._sync_thread = None
     retriever_v2._lancedb_mutation_count = 0
+    retriever_v2._lancedb_last_known_good = False
 
 
 @pytest.mark.asyncio
@@ -337,6 +347,9 @@ def test_failed_lancedb_sync_guard_does_not_relaunch_same_drift(monkeypatch):
             return {"total_documents": 1, "total_chunks": 2}
 
     class FakeAdapter:
+        def interrupted_replacements(self):
+            return []
+
         def get_statistics(self):
             return {"total_documents": 0, "total_chunks": 0}
 
@@ -385,6 +398,9 @@ def test_empty_postgres_with_populated_index_is_drift(monkeypatch):
             return {"total_documents": 0, "total_chunks": 0}
 
     class PopulatedAdapter:
+        def interrupted_replacements(self):
+            return []
+
         def get_statistics(self):
             return {"total_documents": 12, "total_chunks": 340}
 
@@ -412,6 +428,9 @@ def test_both_empty_is_ready(monkeypatch):
     _reset_lancedb_readiness_state()
 
     class EmptyStats:
+        def interrupted_replacements(self):
+            return []
+
         def get_statistics(self):
             return {"total_documents": 0, "total_chunks": 0}
 
@@ -440,6 +459,9 @@ def test_failed_readiness_persists_across_cached_calls(monkeypatch):
             return {"total_documents": 1, "total_chunks": 2}
 
     class FakeAdapter:
+        def interrupted_replacements(self):
+            return []
+
         def get_statistics(self):
             return {"total_documents": 0, "total_chunks": 0}
 

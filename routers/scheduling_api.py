@@ -7,6 +7,7 @@ import os
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from auth import require_api_key
+from indexing_worker import run_in_indexing_worker
 
 logger = logging.getLogger(__name__)
 
@@ -186,7 +187,8 @@ async def scan_watched_folder(folder_id: str, request: Request, dry_run: bool = 
                     ),
                 )
 
-        result = scan_folder(
+        result = await run_in_indexing_worker(
+            scan_folder,
             folder["folder_path"],
             client_id=client_id,
             root_id=folder.get("root_id"),

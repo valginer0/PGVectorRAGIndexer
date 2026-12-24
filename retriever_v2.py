@@ -230,21 +230,40 @@ _lancedb_sync_failure_message: Optional[str] = None
 # (storage/permission corruption etc.) — lets the failed-sync guard suppress
 # endless repair-sync relaunches for a persistently broken state.
 _UNKNOWN_READINESS_SIGNATURE: Tuple[int, int, int, int] = (-1, -1, -1, -1)
-_lancedb_mutation_lock = threading.Lock()
+# Guards the mutation counters and the readiness flags: writes run on background
+# threads while searches read these on the event loop.
+_lancedb_mutation_lock = threading.RLock()
 _lancedb_mutation_count = 0
+# Incremented whenever a mutation starts, so a readiness check can tell that the
+# stores changed while it was counting them.
+_lancedb_mutation_generation = 0
+# True while the last completed readiness check found both stores in sync and
+# nothing has failed since. Unlike the cache above it survives a successful
+# write, so searches keep working during back-to-back uploads.
+_lancedb_last_known_good = False
 
 def invalidate_lancedb_cache():
     """Invalidate the cached LanceDB readiness/drift status."""
     global _lancedb_cache_dirty, _lancedb_cached_status
-    _lancedb_cache_dirty = True
-    _lancedb_cached_status = None
+    with _lancedb_mutation_lock:
+        _lancedb_cache_dirty = True
+        _lancedb_cached_status = None
     logger.info("LanceDB readiness cache invalidated.")
+
+
+def distrust_lancedb_index() -> None:
+    """Invalidate readiness after a FAILED write: the stores may now differ."""
+    global _lancedb_last_known_good
+    with _lancedb_mutation_lock:
+        _lancedb_last_known_good = False
+        invalidate_lancedb_cache()
 
 
 def begin_lancedb_mutation() -> None:
     """Mark a Postgres/LanceDB dual-write mutation as active."""
-    global _lancedb_mutation_count
+    global _lancedb_mutation_count, _lancedb_mutation_generation
     with _lancedb_mutation_lock:
+        _lancedb_mutation_generation += 1
         _lancedb_mutation_count += 1
 
 
@@ -253,7 +272,8 @@ def end_lancedb_mutation() -> None:
     global _lancedb_mutation_count
     with _lancedb_mutation_lock:
         _lancedb_mutation_count = max(0, _lancedb_mutation_count - 1)
-    invalidate_lancedb_cache()
+        # In the same step, so no search sees "no write running" with old flags.
+        invalidate_lancedb_cache()
 
 
 def _lancedb_mutation_in_progress() -> bool:
@@ -286,25 +306,29 @@ class DocumentRetriever:
         global _lancedb_cache_dirty, _lancedb_cached_ready, _lancedb_cached_status
         global _lancedb_current_drift_signature, _lancedb_failed_sync_signature
         global _lancedb_sync_failure_message
+        global _lancedb_last_known_good
 
-        if _lancedb_mutation_in_progress():
-            # Serve the last known-good LanceDB index during ordinary ingestion/delete
-            # mutations. If readiness was not yet established, block without kicking off
-            # a whole-corpus repair sync for this expected transient drift.
-            if not _lancedb_cache_dirty and _lancedb_cached_ready:
-                return "READY"
-            return "MUTATING"
+        with _lancedb_mutation_lock:
+            generation = _lancedb_mutation_generation
+            if _lancedb_mutation_in_progress():
+                # Serve the last known-good LanceDB index during ordinary ingestion/delete
+                # mutations. If readiness was not yet established, block without kicking off
+                # a whole-corpus repair sync for this expected transient drift.
+                if _lancedb_last_known_good or (not _lancedb_cache_dirty and _lancedb_cached_ready):
+                    return "READY"
+                return "MUTATING"
 
-        if not _lancedb_cache_dirty:
-            # Return the exact cached status so a FAILED state persists instead of
-            # decaying to NOT_READY (which would hide "manual repair required").
-            if _lancedb_cached_status is not None:
-                return _lancedb_cached_status
-            return "READY" if _lancedb_cached_ready else "NOT_READY"
+            if not _lancedb_cache_dirty:
+                # Return the exact cached status so a FAILED state persists instead of
+                # decaying to NOT_READY (which would hide "manual repair required").
+                if _lancedb_cached_status is not None:
+                    return _lancedb_cached_status
+                return "READY" if _lancedb_cached_ready else "NOT_READY"
 
         try:
             from services import get_lancedb_adapter
             lancedb_adapter = get_lancedb_adapter()
+            interrupted = len(lancedb_adapter.interrupted_replacements())
             lancedb_stats = lancedb_adapter.get_statistics()
             lancedb_docs = lancedb_stats.get("total_documents", 0)
             lancedb_chunks = lancedb_stats.get("total_chunks", 0)
@@ -313,55 +337,74 @@ class DocumentRetriever:
             pg_docs = pg_stats.get("total_documents", 0)
             pg_chunks = pg_stats.get("total_chunks", 0)
 
-            # Any count mismatch is drift, in either direction.
-            #
-            # This was previously guarded by `pg_docs > 0`, which made an empty
-            # Postgres with a populated LanceDB fall through to the READY branch
-            # below: counts had diverged as far as they can, and the stale index
-            # kept serving results. A self-hoster reaches that by restoring or
-            # resetting the database, or pointing the app at a fresh one.
-            # sync_postgres_to_lancedb(force=True) drops and recreates the
-            # tables before syncing, so the existing repair path converges on an
-            # empty index for this case without further changes.
-            if pg_docs != lancedb_docs or pg_chunks != lancedb_chunks:
-                drift_signature = (pg_docs, pg_chunks, lancedb_docs, lancedb_chunks)
-                _lancedb_current_drift_signature = drift_signature
-                logger.warning(
-                    f"LanceDB drift/not ready detected! PostgreSQL has {pg_docs} docs ({pg_chunks} chunks), "
-                    f"LanceDB has {lancedb_docs} docs ({lancedb_chunks} chunks)."
-                )
-                _lancedb_cached_ready = False
-                _lancedb_cache_dirty = False
-                if _lancedb_failed_sync_signature == drift_signature:
-                    logger.error(
-                        "LanceDB sync previously failed for the current drift signature: %s",
-                        _lancedb_sync_failure_message or "unknown error",
-                    )
-                    _lancedb_cached_status = "FAILED"
-                    return "FAILED"
-                _lancedb_cached_status = "NOT_READY"
-                return "NOT_READY"
+            # Decide under the mutation lock, so no write can start in between.
+            with _lancedb_mutation_lock:
+                # A write ran while we were counting, so the counts may come from
+                # before and after it. That is not drift, and must not start a
+                # whole-corpus repair. Leave the cache dirty; the next check decides.
+                if generation != _lancedb_mutation_generation:
+                    return "READY" if _lancedb_last_known_good else "MUTATING"
 
-            # Both empty, or counts equal and populated
-            _lancedb_current_drift_signature = None
-            _lancedb_failed_sync_signature = None
-            _lancedb_sync_failure_message = None
-            _lancedb_cached_ready = True
-            _lancedb_cache_dirty = False
-            _lancedb_cached_status = "READY"
-            return "READY"
+                # Any count mismatch is drift, in either direction.
+                #
+                # This was previously guarded by `pg_docs > 0`, which made an empty
+                # Postgres with a populated LanceDB fall through to the READY branch
+                # below: counts had diverged as far as they can, and the stale index
+                # kept serving results. A self-hoster reaches that by restoring or
+                # resetting the database, or pointing the app at a fresh one.
+                # sync_postgres_to_lancedb(force=True) drops and recreates the
+                # tables before syncing, so the existing repair path converges on an
+                # empty index for this case without further changes.
+                # So is a replacement that never finished: the counts can be equal
+                # while LanceDB still has the old text.
+                if interrupted or pg_docs != lancedb_docs or pg_chunks != lancedb_chunks:
+                    drift_signature = (pg_docs, pg_chunks, lancedb_docs, lancedb_chunks)
+                    _lancedb_current_drift_signature = drift_signature
+                    logger.warning(
+                        f"LanceDB drift/not ready detected! PostgreSQL has {pg_docs} docs ({pg_chunks} chunks), "
+                        f"LanceDB has {lancedb_docs} docs ({lancedb_chunks} chunks), "
+                        f"{interrupted} interrupted replacements."
+                    )
+                    _lancedb_cached_ready = False
+                    _lancedb_last_known_good = False
+                    _lancedb_cache_dirty = False
+                    if _lancedb_failed_sync_signature == drift_signature:
+                        logger.error(
+                            "LanceDB sync previously failed for the current drift signature: %s",
+                            _lancedb_sync_failure_message or "unknown error",
+                        )
+                        _lancedb_cached_status = "FAILED"
+                        return "FAILED"
+                    _lancedb_cached_status = "NOT_READY"
+                    return "NOT_READY"
+
+                # Both empty, or counts equal and populated
+                _lancedb_current_drift_signature = None
+                _lancedb_failed_sync_signature = None
+                _lancedb_sync_failure_message = None
+                _lancedb_cached_ready = True
+                _lancedb_last_known_good = True
+                _lancedb_cache_dirty = False
+                _lancedb_cached_status = "READY"
+                return "READY"
         except Exception as e:
-            # Record a sentinel drift signature so a repair sync that fails for
-            # this broken state is not relaunched on every readiness check.
-            _lancedb_current_drift_signature = _UNKNOWN_READINESS_SIGNATURE
-            if _lancedb_failed_sync_signature == _UNKNOWN_READINESS_SIGNATURE:
-                logger.error(
-                    "LanceDB readiness check keeps failing and a repair sync already "
-                    f"failed; manual intervention required: {e}"
-                )
-                return "FAILED"
-            logger.warning(f"Error checking LanceDB status, treating as NOT_READY: {e}")
-            return "NOT_READY"
+            with _lancedb_mutation_lock:
+                if generation != _lancedb_mutation_generation:
+                    # A write started during the check; let the next check decide.
+                    logger.warning(f"LanceDB status check overlapped a write: {e}")
+                    return "READY" if _lancedb_last_known_good else "MUTATING"
+                # Record a sentinel drift signature so a repair sync that fails for
+                # this broken state is not relaunched on every readiness check.
+                _lancedb_current_drift_signature = _UNKNOWN_READINESS_SIGNATURE
+                _lancedb_last_known_good = False
+                if _lancedb_failed_sync_signature == _UNKNOWN_READINESS_SIGNATURE:
+                    logger.error(
+                        "LanceDB readiness check keeps failing and a repair sync already "
+                        f"failed; manual intervention required: {e}"
+                    )
+                    return "FAILED"
+                logger.warning(f"Error checking LanceDB status, treating as NOT_READY: {e}")
+                return "NOT_READY"
 
     def _trigger_self_healing_sync(self) -> None:
         """Trigger background self-healing sync if not already running."""
@@ -390,7 +433,26 @@ class DocumentRetriever:
         global _lancedb_failed_sync_signature, _lancedb_sync_failure_message
         try:
             from scripts.sync_lancedb import sync_postgres_to_lancedb
-            sync_postgres_to_lancedb(force=True)
+            from indexing_worker import index_write_lock
+            from services import get_lancedb_adapter
+
+            # Writes wait until the rebuild is done. Otherwise it could copy the old
+            # version of a document that is being replaced, and clear that
+            # replacement's marker. While the lock is held, every marker is a
+            # leftover. (The command-line sync can't take this lock, so it leaves
+            # markers alone and the server rebuilds once more.)
+            with index_write_lock:
+                adapter = get_lancedb_adapter()
+                leftovers = adapter.interrupted_replacements()
+                # Counts can already match before the rebuild is complete, so no
+                # search may use the index until then.
+                distrust_lancedb_index()
+                begin_lancedb_mutation()
+                try:
+                    sync_postgres_to_lancedb(force=True)
+                    adapter.clear_markers(leftovers)
+                finally:
+                    end_lancedb_mutation()
             _lancedb_failed_sync_signature = None
             _lancedb_sync_failure_message = None
             logger.info("Background self-healing LanceDB sync completed successfully.")

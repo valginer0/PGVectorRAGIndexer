@@ -66,6 +66,11 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+# Indexing runs one document at a time, so a step that never returns would hold
+# up every later upload.
+WEB_LOAD_TIMEOUT_SECONDS = 30
+DOC_CONVERSION_TIMEOUT_SECONDS = 180
+
 
 class DocumentProcessingError(Exception):
     """Base exception for document processing errors."""
@@ -369,7 +374,9 @@ class WebDocumentLoader(DocumentLoader):
     def load(self, source_uri: str) -> List[Document]:
         """Load web page."""
         try:
-            loader = WebBaseLoader(source_uri)
+            loader = WebBaseLoader(
+                source_uri, requests_kwargs={"timeout": WEB_LOAD_TIMEOUT_SECONDS}
+            )
             return loader.load()
         except Exception as e:
             logger.error(f"Failed to load web page {source_uri}: {e}")
@@ -576,7 +583,13 @@ class OfficeDocumentLoader(DocumentLoader):
                 source_uri
             ]
             try:
-                subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                subprocess.run(
+                    cmd,
+                    check=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=DOC_CONVERSION_TIMEOUT_SECONDS,
+                )
             except Exception as exc:
                 logger.error(f"Automatic .doc conversion via {command} failed for {source_uri}: {exc}")
                 return None

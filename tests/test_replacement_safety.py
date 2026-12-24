@@ -41,12 +41,10 @@ def _failing_replacement(repo):
 
 
 def _recording_replacements(repo):
-    """Record replacement transactions, running before_commit like the real one."""
+    """Record replacement transactions."""
     replacements = []
 
-    def replace(document_id, chunks, before_commit=None):
-        if before_commit is not None:
-            before_commit()
+    def replace(document_id, chunks):
         replacements.append(chunks)
         return len(chunks)
 
@@ -367,23 +365,10 @@ async def test_upload_replacement_restores_old_doc_on_lancedb_failure(monkeypatc
 # ---------------------------------------------------------------------------
 
 
-def test_old_lancedb_rows_are_removed_before_postgres_commits(monkeypatch):
-    """A crash after the commit must leave a count mismatch, so repair runs."""
+def _write_replacement(repo, adapter, monkeypatch):
     from indexing_write_transaction import write_indexed_document
 
-    events = []
-    repo = _repo_with_existing()
-
-    def replace(document_id, chunks, before_commit=None):
-        before_commit()
-        events.append("postgres commit")
-
-    repo.replace_document_chunks.side_effect = replace
-    adapter = MagicMock()
-    adapter.delete_document.side_effect = lambda _id: events.append("lancedb delete")
-    adapter.upsert_document.side_effect = lambda **kw: events.append("lancedb upsert")
     monkeypatch.setattr("services.get_lancedb_adapter", lambda: adapter)
-
     write_indexed_document(
         repository=repo,
         document_id="doc-1",
@@ -394,7 +379,59 @@ def test_old_lancedb_rows_are_removed_before_postgres_commits(monkeypatch):
         lancedb_enabled=True,
     )
 
-    assert events == ["lancedb delete", "postgres commit", "lancedb upsert"]
+
+@pytest.fixture
+def marker_adapter(tmp_path):
+    """The real marker functions, with the LanceDB tables mocked away."""
+    from lancedb_adapter import BackendLanceDBAdapter
+
+    adapter = BackendLanceDBAdapter.__new__(BackendLanceDBAdapter)
+    adapter.db_path = tmp_path
+    adapter.upsert_document = MagicMock()
+    adapter.delete_document = MagicMock()
+    adapter.rebuild_fts_index = MagicMock()
+    return adapter
+
+
+def test_marker_covers_the_time_between_the_two_stores(marker_adapter, monkeypatch):
+    """A crash anywhere between the commit and the LanceDB write leaves a marker."""
+    seen = {}
+    repo = _repo_with_existing()
+    repo.replace_document_chunks.side_effect = lambda *a: seen.update(
+        commit=len(marker_adapter.interrupted_replacements())
+    )
+    marker_adapter.upsert_document.side_effect = lambda **kw: seen.update(
+        upsert=len(marker_adapter.interrupted_replacements())
+    )
+
+    _write_replacement(repo, marker_adapter, monkeypatch)
+
+    assert seen == {"commit": 1, "upsert": 1}
+    assert marker_adapter.interrupted_replacements() == []
+    # The old version stays searchable until the new one is stored.
+    marker_adapter.delete_document.assert_not_called()
+
+
+def test_failed_postgres_write_leaves_no_marker(marker_adapter, monkeypatch):
+    repo = _repo_with_existing()
+    _failing_replacement(repo)
+
+    with pytest.raises(RuntimeError):
+        _write_replacement(repo, marker_adapter, monkeypatch)
+
+    # Nothing changed in either store, so no index rebuild is needed.
+    assert marker_adapter.interrupted_replacements() == []
+    marker_adapter.upsert_document.assert_not_called()
+
+
+def test_failed_lancedb_write_leaves_the_marker(marker_adapter, monkeypatch):
+    repo = _repo_with_existing()
+    marker_adapter.upsert_document.side_effect = RuntimeError("LanceDB disk full")
+
+    with pytest.raises(RuntimeError):
+        _write_replacement(repo, marker_adapter, monkeypatch)
+
+    assert len(marker_adapter.interrupted_replacements()) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -425,20 +462,24 @@ def test_replace_document_chunks_replaces_only_that_document(db_manager):
 
 
 @pytest.mark.database
-def test_replace_document_chunks_is_invisible_until_commit(db_manager):
+def test_replace_document_chunks_is_invisible_until_commit(db_manager, monkeypatch):
     """Another connection sees the complete old version until the commit.
 
     A process killed at this point leaves the same state behind.
     """
-    from database import DocumentRepository
+    import database
 
-    repo = DocumentRepository(db_manager)
+    repo = database.DocumentRepository(db_manager)
     repo.insert_chunks(_db_chunks("old", 3))
     seen = []
+    real_execute_values = database.execute_values
 
-    repo.replace_document_chunks(
-        "doc-1", _db_chunks("new", 2), before_commit=lambda: seen.append(_db_texts(repo))
-    )
+    def insert_then_look(*args, **kwargs):
+        real_execute_values(*args, **kwargs)
+        seen.append(_db_texts(repo))
+
+    monkeypatch.setattr(database, "execute_values", insert_then_look)
+    repo.replace_document_chunks("doc-1", _db_chunks("new", 2))
 
     assert seen == [["old 0", "old 1", "old 2"]]
     assert _db_texts(repo) == ["new 0", "new 1"]
@@ -455,10 +496,61 @@ def test_replace_document_chunks_rolls_back_on_failure(db_manager):
     with pytest.raises(DatabaseError):
         repo.replace_document_chunks("doc-1", duplicate_index)
 
-    def fail():
-        raise RuntimeError("LanceDB unavailable")
-
-    with pytest.raises(DatabaseError):
-        repo.replace_document_chunks("doc-1", _db_chunks("new", 2), before_commit=fail)
-
     assert _db_texts(repo) == ["old 0", "old 1", "old 2"]
+
+
+@pytest.mark.database
+def test_replacing_a_private_document_keeps_it_private(db_manager):
+    from database import DocumentRepository
+
+    repo = DocumentRepository(db_manager)
+    repo.insert_chunks(_db_chunks("old", 3))
+    with db_manager.get_cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO users (id, display_name) VALUES ('replace-u1', 'Owner') "
+            "ON CONFLICT (id) DO NOTHING"
+        )
+        cursor.execute(
+            "UPDATE document_chunks SET owner_id = 'replace-u1', visibility = 'private'"
+        )
+
+    repo.replace_document_chunks("doc-1", _db_chunks("new", 2))
+
+    with db_manager.get_cursor() as cursor:
+        cursor.execute("SELECT text_content, owner_id, visibility FROM document_chunks ORDER BY 1")
+        assert cursor.fetchall() == [
+            ("new 0", "replace-u1", "private"),
+            ("new 1", "replace-u1", "private"),
+        ]
+
+
+@pytest.mark.database
+def test_failed_analyze_does_not_fail_a_stored_replacement(db_manager, monkeypatch):
+    from database import ConnectionPoolError, DocumentRepository
+
+    repo = DocumentRepository(db_manager)
+    repo.insert_chunks(_db_chunks("old", 3))
+
+    def fail(*args, **kwargs):
+        raise ConnectionPoolError("connection lost")
+
+    monkeypatch.setattr(db_manager, "execute_query", fail)
+    assert repo.replace_document_chunks("doc-1", _db_chunks("new", 2)) == 2
+
+
+# ---------------------------------------------------------------------------
+# Ownership
+# ---------------------------------------------------------------------------
+
+
+def test_replacing_a_document_keeps_its_owner(monkeypatch):
+    import routers.indexing_api as mod
+
+    set_owner = MagicMock()
+    monkeypatch.setattr("document_visibility.resolve_user_id_for_key_record", lambda key: "admin")
+    monkeypatch.setattr("document_visibility.set_document_owner", set_owner)
+    monkeypatch.setattr(
+        "document_visibility.get_document_visibility", lambda doc_id: {"owner_id": "someone"}
+    )
+    mod._assign_owner_if_authenticated({"id": 1}, "doc-1")
+    set_owner.assert_not_called()

@@ -15,7 +15,7 @@ from api_models import (
     ExportRequest, RestoreRequest, APIErrorResponse
 )
 from services import get_indexer, get_retriever
-from indexing_worker import run_in_indexing_worker
+from indexing_worker import holding_index_write_lock, run_in_indexing_worker
 from retriever_v2 import LanceDBNotReadyError
 from auth import require_api_key, require_admin, require_permission
 from database import get_db_manager, DocumentRepository
@@ -818,7 +818,9 @@ async def bulk_delete_documents(
     """
     if request.preview:
         return _bulk_delete_documents(request, key_record)
-    return await run_in_indexing_worker(_bulk_delete_documents, request, key_record)
+    return await run_in_indexing_worker(
+        holding_index_write_lock(_bulk_delete_documents), request, key_record
+    )
 
 
 def _bulk_delete_documents(request: BulkDeleteRequest, key_record: Optional[dict]):
@@ -855,28 +857,28 @@ def _bulk_delete_documents(request: BulkDeleteRequest, key_record: Optional[dict
                 # Dual-delete from LanceDB first if enabled to prevent split-brain if LanceDB fails.
                 # Scope the LanceDB delete to the same visible set as the Postgres delete via the
                 # caller's hidden-document exclusion list, so the two stores can't drift.
-                if getattr(config.retrieval, "lancedb_enabled", False):
-                    try:
-                        lancedb_filters = dict(request.filters)
-                        hidden_ids = search_exclusions_for_key_record(key_record)
-                        if hidden_ids:
-                            existing = lancedb_filters.get("excluded_document_ids") or []
-                            lancedb_filters["excluded_document_ids"] = list(
-                                set(existing) | set(hidden_ids)
-                            )
-                        from services import get_lancedb_adapter
-                        get_lancedb_adapter().bulk_delete(lancedb_filters)
-                    except Exception as e:
-                        logger.error(f"Failed to bulk delete from LanceDB: {e}", exc_info=True)
-                        from retriever_v2 import distrust_lancedb_index
-                        distrust_lancedb_index()
-                        raise
+                if mutation_active:
+                    lancedb_filters = dict(request.filters)
+                    hidden_ids = search_exclusions_for_key_record(key_record)
+                    if hidden_ids:
+                        existing = lancedb_filters.get("excluded_document_ids") or []
+                        lancedb_filters["excluded_document_ids"] = list(
+                            set(existing) | set(hidden_ids)
+                        )
+                    from services import get_lancedb_adapter
+                    get_lancedb_adapter().bulk_delete(lancedb_filters)
 
                 chunks_deleted = repo.bulk_delete(request.filters, visibility=visibility)
 
                 # Invalidate readiness cache on successful delete
                 from retriever_v2 import invalidate_lancedb_cache
                 invalidate_lancedb_cache()
+            except Exception as e:
+                # Either store may have failed, so they may now differ.
+                logger.error(f"Failed to bulk delete from both stores: {e}", exc_info=True)
+                from retriever_v2 import distrust_lancedb_index
+                distrust_lancedb_index()
+                raise
             finally:
                 if mutation_active:
                     from retriever_v2 import end_lancedb_mutation
@@ -943,7 +945,7 @@ async def restore_documents(request: RestoreRequest):
     count-consistent) — including any pre-existing version a restore had
     overwritten. Re-run the restore after fixing the failure.
     """
-    return await run_in_indexing_worker(_restore_documents, request)
+    return await run_in_indexing_worker(holding_index_write_lock(_restore_documents), request)
 
 
 def _restore_documents(request: RestoreRequest):

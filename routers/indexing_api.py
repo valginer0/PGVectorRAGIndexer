@@ -56,6 +56,9 @@ def _may_replace_document(key_record: Optional[dict], document_id: str) -> bool:
 def _assign_owner_if_authenticated(key_record: Optional[dict], document_id: Optional[str]) -> None:
     """Auto-assign document ownership to the uploading user (auth mode only).
 
+    A document that already has an owner keeps it: an admin who replaces
+    someone's private document must not lock them out of it.
+
     Best-effort: a failure leaves the document with the default shared
     visibility (same as before this feature) and must not fail the indexing
     that already succeeded.
@@ -63,9 +66,13 @@ def _assign_owner_if_authenticated(key_record: Optional[dict], document_id: Opti
     if not document_id:
         return
     try:
-        from document_visibility import resolve_user_id_for_key_record, set_document_owner
+        from document_visibility import (
+            get_document_visibility,
+            resolve_user_id_for_key_record,
+            set_document_owner,
+        )
         user_id = resolve_user_id_for_key_record(key_record)
-        if user_id:
+        if user_id and not (get_document_visibility(document_id) or {}).get("owner_id"):
             set_document_owner(document_id, user_id)
             logger.info(f"Assigned owner {user_id} to document {document_id}")
     except Exception as e:

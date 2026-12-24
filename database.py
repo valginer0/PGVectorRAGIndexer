@@ -10,7 +10,7 @@ import json
 import os
 import threading
 from contextlib import contextmanager, asynccontextmanager
-from typing import Callable, Optional, List, Dict, Any, Tuple, Union, Sequence
+from typing import Optional, List, Dict, Any, Tuple, Union, Sequence
 from datetime import datetime, timezone
 
 import psycopg2
@@ -414,7 +414,7 @@ class DocumentRepository:
             if not result:
                 return True
             return bool(result[0][0])
-        except QueryError as exc:
+        except DatabaseError as exc:
             logger.warning(f"Analyze check failed, defaulting to run ANALYZE: {exc}")
             return True
 
@@ -445,38 +445,45 @@ class DocumentRepository:
         document_id: str,
         chunks: List[Tuple[str, int, str, str, List[float], Optional[Dict[str, Any]]]],
         batch_size: int = 100,
-        before_commit: Optional[Callable[[], Any]] = None,
     ) -> int:
         """
         Replace all chunks of a document in ONE transaction.
 
         Other connections see the complete old version until the commit and the
         complete new version after it. If the process dies or anything fails
-        before the commit, PostgreSQL keeps the old version.
+        before the commit, PostgreSQL keeps the old version. The document keeps
+        its owner and visibility, so a private document stays private.
 
         Args:
             document_id: Document identifier
             chunks: New chunks, in the insert_chunks() tuple format
             batch_size: Batch size for insertion
-            before_commit: Optional callback run after the new chunks are
-                written and just before the commit. If it raises, the
-                replacement is rolled back.
 
         Returns:
             Number of chunks inserted
         """
         with self.db.get_cursor() as cursor:
             cursor.execute(
-                "DELETE FROM document_chunks WHERE document_id = %s", (document_id,)
+                "DELETE FROM document_chunks WHERE document_id = %s RETURNING owner_id, visibility",
+                (document_id,),
             )
-            deleted_count = cursor.rowcount
+            old_rows = cursor.fetchall()
+            owner_id = next((owner for owner, _ in old_rows if owner), None)
+            is_private = any(visibility == 'private' for _, visibility in old_rows)
+            access = (owner_id, 'private' if is_private else 'shared')
             execute_values(
-                cursor, self._INSERT_CHUNKS_SQL, self._chunk_rows(chunks), page_size=batch_size
+                cursor,
+                """
+                INSERT INTO document_chunks
+                (document_id, chunk_index, text_content, source_uri, embedding, metadata,
+                 owner_id, visibility)
+                VALUES %s
+                """,
+                [row + access for row in self._chunk_rows(chunks)],
+                page_size=batch_size,
             )
-            if before_commit is not None:
-                before_commit()
         logger.info(
-            f"Replaced document {document_id}: {deleted_count} old chunks, {len(chunks)} new chunks"
+            f"Replaced document {document_id}: {len(old_rows)} old chunks, {len(chunks)} new chunks"
         )
         self._analyze_after_insert()
         return len(chunks)

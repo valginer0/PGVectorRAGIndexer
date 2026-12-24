@@ -232,6 +232,13 @@ _lancedb_sync_failure_message: Optional[str] = None
 _UNKNOWN_READINESS_SIGNATURE: Tuple[int, int, int, int] = (-1, -1, -1, -1)
 _lancedb_mutation_lock = threading.Lock()
 _lancedb_mutation_count = 0
+# Incremented whenever a mutation starts, so a readiness check can tell that the
+# stores changed while it was counting them.
+_lancedb_mutation_generation = 0
+# True while the last completed readiness check found both stores in sync and
+# nothing has failed since. Unlike the cache above it survives a successful
+# write, so searches keep working during back-to-back uploads.
+_lancedb_last_known_good = False
 
 def invalidate_lancedb_cache():
     """Invalidate the cached LanceDB readiness/drift status."""
@@ -241,10 +248,18 @@ def invalidate_lancedb_cache():
     logger.info("LanceDB readiness cache invalidated.")
 
 
+def distrust_lancedb_index() -> None:
+    """Invalidate readiness after a FAILED write: the stores may now differ."""
+    global _lancedb_last_known_good
+    _lancedb_last_known_good = False
+    invalidate_lancedb_cache()
+
+
 def begin_lancedb_mutation() -> None:
     """Mark a Postgres/LanceDB dual-write mutation as active."""
-    global _lancedb_mutation_count
+    global _lancedb_mutation_count, _lancedb_mutation_generation
     with _lancedb_mutation_lock:
+        _lancedb_mutation_generation += 1
         _lancedb_mutation_count += 1
 
 
@@ -286,12 +301,14 @@ class DocumentRetriever:
         global _lancedb_cache_dirty, _lancedb_cached_ready, _lancedb_cached_status
         global _lancedb_current_drift_signature, _lancedb_failed_sync_signature
         global _lancedb_sync_failure_message
+        global _lancedb_last_known_good
 
+        generation = _lancedb_mutation_generation
         if _lancedb_mutation_in_progress():
             # Serve the last known-good LanceDB index during ordinary ingestion/delete
             # mutations. If readiness was not yet established, block without kicking off
             # a whole-corpus repair sync for this expected transient drift.
-            if not _lancedb_cache_dirty and _lancedb_cached_ready:
+            if _lancedb_last_known_good or (not _lancedb_cache_dirty and _lancedb_cached_ready):
                 return "READY"
             return "MUTATING"
 
@@ -313,47 +330,62 @@ class DocumentRetriever:
             pg_docs = pg_stats.get("total_documents", 0)
             pg_chunks = pg_stats.get("total_chunks", 0)
 
-            # Any count mismatch is drift, in either direction.
-            #
-            # This was previously guarded by `pg_docs > 0`, which made an empty
-            # Postgres with a populated LanceDB fall through to the READY branch
-            # below: counts had diverged as far as they can, and the stale index
-            # kept serving results. A self-hoster reaches that by restoring or
-            # resetting the database, or pointing the app at a fresh one.
-            # sync_postgres_to_lancedb(force=True) drops and recreates the
-            # tables before syncing, so the existing repair path converges on an
-            # empty index for this case without further changes.
-            if pg_docs != lancedb_docs or pg_chunks != lancedb_chunks:
-                drift_signature = (pg_docs, pg_chunks, lancedb_docs, lancedb_chunks)
-                _lancedb_current_drift_signature = drift_signature
-                logger.warning(
-                    f"LanceDB drift/not ready detected! PostgreSQL has {pg_docs} docs ({pg_chunks} chunks), "
-                    f"LanceDB has {lancedb_docs} docs ({lancedb_chunks} chunks)."
-                )
-                _lancedb_cached_ready = False
-                _lancedb_cache_dirty = False
-                if _lancedb_failed_sync_signature == drift_signature:
-                    logger.error(
-                        "LanceDB sync previously failed for the current drift signature: %s",
-                        _lancedb_sync_failure_message or "unknown error",
-                    )
-                    _lancedb_cached_status = "FAILED"
-                    return "FAILED"
-                _lancedb_cached_status = "NOT_READY"
-                return "NOT_READY"
+            # Decide under the mutation lock, so no write can start in between.
+            with _lancedb_mutation_lock:
+                # A write ran while we were counting, so the counts may come from
+                # before and after it. That is not drift, and must not start a
+                # whole-corpus repair. Leave the cache dirty; the next check decides.
+                if generation != _lancedb_mutation_generation:
+                    return "READY" if _lancedb_last_known_good else "MUTATING"
 
-            # Both empty, or counts equal and populated
-            _lancedb_current_drift_signature = None
-            _lancedb_failed_sync_signature = None
-            _lancedb_sync_failure_message = None
-            _lancedb_cached_ready = True
-            _lancedb_cache_dirty = False
-            _lancedb_cached_status = "READY"
-            return "READY"
+                # Any count mismatch is drift, in either direction.
+                #
+                # This was previously guarded by `pg_docs > 0`, which made an empty
+                # Postgres with a populated LanceDB fall through to the READY branch
+                # below: counts had diverged as far as they can, and the stale index
+                # kept serving results. A self-hoster reaches that by restoring or
+                # resetting the database, or pointing the app at a fresh one.
+                # sync_postgres_to_lancedb(force=True) drops and recreates the
+                # tables before syncing, so the existing repair path converges on an
+                # empty index for this case without further changes.
+                if pg_docs != lancedb_docs or pg_chunks != lancedb_chunks:
+                    drift_signature = (pg_docs, pg_chunks, lancedb_docs, lancedb_chunks)
+                    _lancedb_current_drift_signature = drift_signature
+                    logger.warning(
+                        f"LanceDB drift/not ready detected! PostgreSQL has {pg_docs} docs ({pg_chunks} chunks), "
+                        f"LanceDB has {lancedb_docs} docs ({lancedb_chunks} chunks)."
+                    )
+                    _lancedb_cached_ready = False
+                    _lancedb_last_known_good = False
+                    _lancedb_cache_dirty = False
+                    if _lancedb_failed_sync_signature == drift_signature:
+                        logger.error(
+                            "LanceDB sync previously failed for the current drift signature: %s",
+                            _lancedb_sync_failure_message or "unknown error",
+                        )
+                        _lancedb_cached_status = "FAILED"
+                        return "FAILED"
+                    _lancedb_cached_status = "NOT_READY"
+                    return "NOT_READY"
+
+                # Both empty, or counts equal and populated
+                _lancedb_current_drift_signature = None
+                _lancedb_failed_sync_signature = None
+                _lancedb_sync_failure_message = None
+                _lancedb_cached_ready = True
+                _lancedb_last_known_good = True
+                _lancedb_cache_dirty = False
+                _lancedb_cached_status = "READY"
+                return "READY"
         except Exception as e:
+            if generation != _lancedb_mutation_generation:
+                # A write started during the check; let the next check decide.
+                logger.warning(f"LanceDB status check overlapped a write: {e}")
+                return "READY" if _lancedb_last_known_good else "MUTATING"
             # Record a sentinel drift signature so a repair sync that fails for
             # this broken state is not relaunched on every readiness check.
             _lancedb_current_drift_signature = _UNKNOWN_READINESS_SIGNATURE
+            _lancedb_last_known_good = False
             if _lancedb_failed_sync_signature == _UNKNOWN_READINESS_SIGNATURE:
                 logger.error(
                     "LanceDB readiness check keeps failing and a repair sync already "

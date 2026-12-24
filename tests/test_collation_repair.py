@@ -236,3 +236,10 @@ def test_compose_files_name_the_debian_release(name):
 def test_scripts_name_the_debian_release(name):
     text = (ROOT / name).read_text(encoding="utf-8")
     assert text.count("pgvector/pgvector:") == text.count(DB_IMAGE) > 0
+
+
+def test_the_backup_can_be_used_for_automatic_recovery(tmp_path):
+    from auto_backup import find_latest_backup
+    backup = tmp_path / f"{collation_repair.BACKUP_PREFIX}_20261224_120000.sql"
+    backup.write_text("x")
+    assert find_latest_backup(tmp_path) == backup

@@ -126,7 +126,7 @@ def rotate_backups(
 
 def find_latest_backup(
     backup_dir: Optional[Path] = None,
-    prefixes: Tuple[str, ...] = ("auto_backup_", "startup_backup_", "pre_migrate_", "pgvector_backup_"),
+    prefixes: Tuple[str, ...] = ("auto_backup_", "startup_backup_", "pre_migrate_", "pre_reindex_", "pgvector_backup_"),
 ) -> Optional[Path]:
     """Find the most recent .sql backup file across all prefix types.
 

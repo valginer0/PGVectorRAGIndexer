@@ -1,4 +1,4 @@
-# PGVectorRAGIndexer v2.17.3
+# PGVectorRAGIndexer v2.17.4
 ![MCP Compatible](https://img.shields.io/badge/MCP-compatible-blue)
 
 **RagVault** — Self-hosted, privacy-first document search for individuals and organizations. Index PDFs, Word and Excel documents, presentations, text files, web content, and scanned documents. Find information using keywords or natural-language semantic search. Your documents stay on your own infrastructure.
@@ -110,9 +110,9 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ---
 
-## 🋹 What's New in v2.17.3
+## 🋹 What's New in v2.17.4
 
-### 🆕 Latest Fixes (v2.17.3)
+### 🆕 Latest Fixes (v2.17.4)
 
 - **✅ Automatic Index Repair After Database Updates**: RagVault now notices when an update of the database image changed how text is sorted, which could make later changes unreliable. At the first start it makes a backup and rebuilds the affected indexes. On a large library that start can take a few minutes. If you run your own PostgreSQL server, see [`BACKUP_GUIDE.md`](BACKUP_GUIDE.md).
 
@@ -1037,7 +1037,7 @@ All development is maintained exclusively by PIVARO LLC to ensure code quality a
 
 
 
-**Version**: 2.17.3  
+**Version**: 2.17.4  
 **Last Updated**: 2026-12-24  
 **Status**: Production Ready ✅
 

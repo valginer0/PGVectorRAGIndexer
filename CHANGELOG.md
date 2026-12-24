@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.17.4] - 2026-12-24
+
 ### Fixed
 - **Updating the database image could leave the text indexes unreliable.** On
   December 8, 2026 the image `pgvector/pgvector:pg16` moved to a newer Debian,

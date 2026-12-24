@@ -10,6 +10,7 @@ Provides reusable backup functions used by:
 import logging
 import os
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Tuple
@@ -20,14 +21,25 @@ logger = logging.getLogger(__name__)
 DEFAULT_BACKUP_DIR = Path("/app/backups")
 DEFAULT_KEEP = 5
 TIMEOUT_SECONDS = 300  # 5 minutes
+ABANDONED_AFTER_SECONDS = 2 * 3600  # longer than any dump may take
 
 
-def _delete_partial_dumps(backup_dir: Path, prefix: str) -> None:
-    for partial in backup_dir.glob(f"{prefix}_*.sql.partial"):
+def _delete_file(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning("Could not delete %s: %s", path.name, e)
+
+
+def _delete_abandoned_dumps(backup_dir: Path) -> None:
+    """Delete what a power cut left behind, but no dump that is still running."""
+    for partial in backup_dir.glob("*.sql.partial"):
         try:
-            partial.unlink(missing_ok=True)
-        except OSError as e:
-            logger.warning("Could not delete %s: %s", partial.name, e)
+            abandoned = time.time() - partial.stat().st_mtime > ABANDONED_AFTER_SECONDS
+        except OSError:
+            continue  # finished meanwhile
+        if abandoned:
+            _delete_file(partial)
 
 
 def run_pg_dump_backup(
@@ -57,8 +69,7 @@ def run_pg_dump_backup(
     # cut, is never mistaken for a backup.
     partial_file = backup_dir / f"{backup_file.name}.partial"
 
-    # A power cut can have left one behind.
-    _delete_partial_dumps(backup_dir, prefix)
+    _delete_abandoned_dumps(backup_dir)
 
     try:
         parsed = urlparse(db_url)
@@ -104,7 +115,7 @@ def run_pg_dump_backup(
         logger.warning("Backup failed: %s", e)
         return None
     finally:
-        _delete_partial_dumps(backup_dir, prefix)
+        _delete_file(partial_file)
 
 
 def rotate_backups(

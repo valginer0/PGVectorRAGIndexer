@@ -114,6 +114,10 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ### 🆕 Latest Fixes (v2.17.3)
 
+- **✅ Automatic Index Repair After Database Updates**: RagVault now notices when an update of the database image changed how text is sorted, which could make later changes unreliable. At the first start it makes a backup and rebuilds the affected indexes. On a large library that start can take a few minutes. If you run your own PostgreSQL server, see [`BACKUP_GUIDE.md`](BACKUP_GUIDE.md).
+
+### Recent Fixes (v2.17.3)
+
 - **✅ Safe Document Replacement**: A new version of a document is stored in one step. If the server stops in the middle, the previous version stays in place.
 - **✅ Private Documents Stay Private**: Replacing a document keeps its owner and visibility. On older versions, replacing a private document made it visible to all users; if you use accounts, check the documents you had marked private.
 - **✅ Search While Indexing**: Uploading a large document no longer blocks searches and other requests.

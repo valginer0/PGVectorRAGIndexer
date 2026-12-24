@@ -10,22 +10,44 @@ Provides reusable backup functions used by:
 import logging
 import os
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Tuple
 from urllib.parse import urlparse
+from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_BACKUP_DIR = Path("/app/backups")
 DEFAULT_KEEP = 5
 TIMEOUT_SECONDS = 300  # 5 minutes
+ABANDONED_AFTER_SECONDS = 2 * 3600  # longer than any dump may take
+
+
+def _delete_file(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning("Could not delete %s: %s", path.name, e)
+
+
+def _delete_abandoned_dumps(backup_dir: Path) -> None:
+    """Delete what a power cut left behind, but no dump that is still running."""
+    for partial in backup_dir.glob("*.sql.*partial"):
+        try:
+            abandoned = time.time() - partial.stat().st_mtime > ABANDONED_AFTER_SECONDS
+        except OSError:
+            continue  # finished meanwhile
+        if abandoned:
+            _delete_file(partial)
 
 
 def run_pg_dump_backup(
     db_url: str,
     backup_dir: Optional[Path] = None,
     prefix: str = "auto_backup",
+    timeout: int = TIMEOUT_SECONDS,
 ) -> Optional[Path]:
     """Run pg_dump and save a timestamped .sql backup.
 
@@ -33,6 +55,7 @@ def run_pg_dump_backup(
         db_url: PostgreSQL connection string (postgresql://user:pass@host:port/db).
         backup_dir: Directory to write backup into. Defaults to /app/backups.
         prefix: Filename prefix (e.g. "pre_migrate", "startup_backup", "auto_backup").
+        timeout: Seconds after which pg_dump is stopped.
 
     Returns:
         Path to the backup file on success, None on failure.
@@ -43,6 +66,11 @@ def run_pg_dump_backup(
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     backup_file = backup_dir / f"{prefix}_{timestamp}.sql"
+    # Renamed when complete, so that a dump cut short, for example by a power
+    # cut, is never mistaken for a backup.
+    partial_file = backup_dir / f"{backup_file.name}.{uuid4().hex[:8]}.partial"
+
+    _delete_abandoned_dumps(backup_dir)
 
     try:
         parsed = urlparse(db_url)
@@ -56,17 +84,18 @@ def run_pg_dump_backup(
                 "-p", str(parsed.port or 5432),
                 "-U", parsed.username or "rag_user",
                 "-d", parsed.path.lstrip("/") or "rag_vector_db",
-                "-f", str(backup_file),
+                "-f", str(partial_file),
                 "--no-owner",
                 "--no-privileges",
             ],
             env=env,
             capture_output=True,
             text=True,
-            timeout=TIMEOUT_SECONDS,
+            timeout=timeout,
         )
 
         if result.returncode == 0:
+            partial_file.replace(backup_file)
             size_mb = backup_file.stat().st_size / (1024 * 1024)
             logger.info("Backup saved: %s (%.1f MB)", backup_file, size_mb)
             return backup_file
@@ -81,11 +110,13 @@ def run_pg_dump_backup(
         )
         return None
     except subprocess.TimeoutExpired:
-        logger.warning("pg_dump timed out after %d seconds — skipping backup", TIMEOUT_SECONDS)
+        logger.warning("pg_dump timed out after %d seconds — skipping backup", timeout)
         return None
     except Exception as e:
         logger.warning("Backup failed: %s", e)
         return None
+    finally:
+        _delete_file(partial_file)
 
 
 def rotate_backups(
@@ -121,7 +152,7 @@ def rotate_backups(
 
 def find_latest_backup(
     backup_dir: Optional[Path] = None,
-    prefixes: Tuple[str, ...] = ("auto_backup_", "startup_backup_", "pre_migrate_", "pgvector_backup_"),
+    prefixes: Tuple[str, ...] = ("auto_backup_", "startup_backup_", "pre_migrate_", "pre_reindex_", "pgvector_backup_"),
 ) -> Optional[Path]:
     """Find the most recent .sql backup file across all prefix types.
 

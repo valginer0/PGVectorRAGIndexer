@@ -291,7 +291,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg16-trixie
         env:
           POSTGRES_DB: rag_vector_db
           POSTGRES_USER: rag_user

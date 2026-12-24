@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Updating the database image could leave the text indexes unreliable.** On
+  December 8, 2026 the image `pgvector/pgvector:pg16` moved to a newer Debian,
+  which sorts text differently. An existing database updated to it could miss
+  records or accept duplicates in later changes. RagVault now notices this when
+  it starts, makes a backup and rebuilds the affected indexes before it accepts
+  changes to documents. If that fails, searching still works and changes are
+  refused with an explanation. For a PostgreSQL server of your own, RagVault
+  shows a message; the steps are in BACKUP_GUIDE.md
+
+### Changed
+- The setup files now name the Debian release of the database image
+  (`pg16-trixie`), so an update can't change it unnoticed
+
 ## [2.17.3] - 2026-12-24
 
 ### Fixed

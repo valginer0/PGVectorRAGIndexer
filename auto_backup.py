@@ -22,6 +22,14 @@ DEFAULT_KEEP = 5
 TIMEOUT_SECONDS = 300  # 5 minutes
 
 
+def _delete_partial_dumps(backup_dir: Path, prefix: str) -> None:
+    for partial in backup_dir.glob(f"{prefix}_*.sql.partial"):
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning("Could not delete %s: %s", partial.name, e)
+
+
 def run_pg_dump_backup(
     db_url: str,
     backup_dir: Optional[Path] = None,
@@ -48,6 +56,9 @@ def run_pg_dump_backup(
     # Renamed when complete, so that a dump cut short, for example by a power
     # cut, is never mistaken for a backup.
     partial_file = backup_dir / f"{backup_file.name}.partial"
+
+    # A power cut can have left one behind.
+    _delete_partial_dumps(backup_dir, prefix)
 
     try:
         parsed = urlparse(db_url)
@@ -93,7 +104,7 @@ def run_pg_dump_backup(
         logger.warning("Backup failed: %s", e)
         return None
     finally:
-        partial_file.unlink(missing_ok=True)
+        _delete_partial_dumps(backup_dir, prefix)
 
 
 def rotate_backups(

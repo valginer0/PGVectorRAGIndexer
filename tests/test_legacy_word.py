@@ -52,25 +52,33 @@ class TestLegacyWordSupport:
         finally:
             Path(tmp_path).unlink()
     
-    def test_upload_doc_file_via_api(self, client, db_manager):
-        """Test uploading a .doc file through the API."""
-        # Create a simple .doc file (actually just text, but with .doc extension)
-        # Note: For a real test, we'd need an actual .doc file
-        content = b"This is a test document in legacy Word format."
-        
+    def test_upload_doc_file_via_api(self, client, db_manager, monkeypatch, tmp_path):
+        """A .doc upload is converted and indexed.
+
+        The converter is faked: the real one would start the LibreOffice
+        installed on the developer's computer, window included.
+        """
+        from docx import Document as DocxDocument
+        from document_processor import OfficeDocumentLoader
+
+        def fake_convert(self, source_uri):
+            docx = DocxDocument()
+            docx.add_paragraph("This is a test document in legacy Word format.")
+            converted = tmp_path / "converted.docx"
+            docx.save(converted)
+            return converted
+
+        monkeypatch.setattr(OfficeDocumentLoader, "_convert_doc_to_docx", fake_convert)
+
         response = client.post(
             "/upload-and-index",
-            files={"file": ("test_document.doc", content, "application/msword")},
+            files={"file": ("test_document.doc", b"not a real .doc", "application/msword")},
             data={"document_type": "test"}
         )
-        
-        if response.status_code == 200:
-            data = response.json()
-            assert data["status"] in ["success", "error"]
-        else:
-            assert response.status_code == 400
-            assert "convert" in response.json()["detail"].lower()
-    
+
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "success"
+
     def test_doc_in_config_supported_extensions(self):
         """Test that .doc is in the config's supported extensions."""
         from config import get_config

@@ -31,12 +31,8 @@ MAIN_DOC_PATTERNS = [
         (r"^## 🆕 What's New in v[\d.]+", "## 🆕 What's New in v{full}"),
     ]),
     ("DEPLOYMENT.md", [
-        (r'^# Deployment Guide - PGVectorRAGIndexer v[\d.]+',
-         '# Deployment Guide - PGVectorRAGIndexer v{full}'),
-    ]),
-    ("USAGE_GUIDE.md", [
-        (r'^# PGVectorRAGIndexer Usage Guide - v[\d.]+',
-         '# PGVectorRAGIndexer Usage Guide - v{full}'),
+        (r'^# Advanced Production Deployment Guide - PGVectorRAGIndexer v[\d.]+',
+         '# Advanced Production Deployment Guide - PGVectorRAGIndexer v{full}'),
     ]),
     ("desktop_app/__init__.py", [
         (r'^__version__ = "[\d.]+"', '__version__ = "{full}"'),
@@ -62,6 +58,12 @@ WEBSITE_PATTERNS = [
         (r'releases/download/v[\d.]+/PGVectorRAGIndexer\.msi', 'releases/download/v{full}/PGVectorRAGIndexer.msi'),
         (r'releases/download/v[\d.]+/install\.command', 'releases/download/v{full}/install.command'),
         (r'releases/download/v[\d.]+/install-linux\.sh', 'releases/download/v{full}/install-linux.sh'),
+        (r'"app_version": "[\d.]+"', '"app_version": "{full}"'),
+    ]),
+    # Only the "released product README" link. The page's "recorded RagVault
+    # v2.17.2 backend demonstration" is a dated record and must stay as it is.
+    ("search-scanned-pdfs-offline.html", [
+        (r'blob/v[\d.]+/README\.md', 'blob/v{full}/README.md'),
     ]),
 ]
 

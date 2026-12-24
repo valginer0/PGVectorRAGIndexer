@@ -213,6 +213,29 @@ class TestVersionStamps:
         assert f"# PGVectorRAGIndexer v{__version__}" in _read("README.md"), \
             f"README title must reference v{__version__}"
 
+    def test_deployment_title_version(self):
+        from version import __version__
+        title = _read("DEPLOYMENT.md").splitlines()[0]
+        assert title.endswith(f"PGVectorRAGIndexer v{__version__}"), (
+            f"DEPLOYMENT.md title is {title!r}, VERSION says {__version__} — "
+            "run scripts/update_version_docs.py"
+        )
+
+    def test_update_script_patterns_all_match(self):
+        """A pattern that matches nothing means that text silently goes stale."""
+        import importlib.util
+        path = ROOT / "scripts" / "update_version_docs.py"
+        spec = importlib.util.spec_from_file_location("update_version_docs", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        unmatched = [
+            (doc, pattern)
+            for doc, patterns in module.MAIN_DOC_PATTERNS
+            for pattern, _ in patterns
+            if not re.search(pattern, _read(doc), re.M)
+        ]
+        assert not unmatched, f"Version patterns that match nothing: {unmatched}"
+
 
 class TestInstallDesktopAppMd:
     def test_windows_installer_link_matches_release_asset(self):

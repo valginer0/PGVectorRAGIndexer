@@ -114,6 +114,17 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ### 🆕 Latest Fixes (v2.17.2)
 
+- **✅ Safe Document Replacement**: A new version of a document is stored in one step. If the server stops in the middle, the previous version stays in place.
+- **✅ Private Documents Stay Private**: Replacing a document keeps its owner and visibility. On older versions, replacing a private document made it visible to all users; if you use accounts, check the documents you had marked private.
+- **✅ Search While Indexing**: Uploading a large document no longer blocks searches and other requests.
+
+### Recent Fixes (v2.17.2)
+
+- **✅ Reliable First Start**: A brand-new install no longer mistakes its empty database for data loss.
+- **✅ Readiness Check (`GET /ready`)**: Reports whether the service can actually serve requests, with the reason when it cannot.
+
+### Recent Fixes (v2.14.8)
+
 - **✅ Accurate `.doc` Error Reporting**: Legacy `.doc` upload failures now show the real error from the loader chain instead of a generic "not supported" message that masked actual issues.
 - **✅ Stale Docker Backend Detection**: The desktop app now detects when its Docker backend is running an older version and offers a one-click update at startup.
 

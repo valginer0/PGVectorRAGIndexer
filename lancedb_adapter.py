@@ -9,6 +9,7 @@ import logging
 import math
 import os
 import json
+import uuid
 import xxhash
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple, Sequence, Iterable
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 PARENT_TABLE = "parent_documents"
 CHUNK_TABLE = "document_chunks"
+# Folder, next to the tables, holding one marker file per running replacement
+PENDING_DIR = "pending_replacements"
 VECTOR_METRIC = "cosine"
 
 # Defaults for the auto-sized semantic rescue pool (see auto_semantic_pool).
@@ -279,6 +282,47 @@ class BackendLanceDBAdapter:
                 parent_table.add(parent_arrow)
                 
             logger.info(f"Bulk-added {len(parent_rows)} documents to LanceDB.")
+
+    # ------------------------------------------------------------------
+    # Interrupted-replacement markers
+    # ------------------------------------------------------------------
+    # PostgreSQL and LanceDB cannot commit together, and comparing row counts
+    # does not notice a replacement with the same number of chunks. A marker file
+    # exists from before PostgreSQL commits until LanceDB has the same version.
+    # One that is left behind means the index must be rebuilt.
+
+    def mark_replacement_started(self) -> Path:
+        """Durably record that a replacement is in progress. Returns its marker."""
+        folder = self.db_path / PENDING_DIR
+        folder.mkdir(exist_ok=True)
+        marker = folder / uuid.uuid4().hex
+        with open(marker, "w") as handle:
+            os.fsync(handle.fileno())
+        self._sync_directory(folder)
+        self._sync_directory(self.db_path)
+        return marker
+
+    @staticmethod
+    def _sync_directory(folder: Path) -> None:
+        """Make a new directory entry survive a power cut (not supported on Windows)."""
+        if os.name == "nt":
+            return
+        descriptor = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def interrupted_replacements(self) -> List[Path]:
+        """Markers of replacements that have not finished."""
+        folder = self.db_path / PENDING_DIR
+        return list(folder.iterdir()) if folder.is_dir() else []
+
+    @staticmethod
+    def clear_markers(markers: Iterable[Path]) -> None:
+        """Remove markers once LanceDB is known to match PostgreSQL."""
+        for marker in markers:
+            marker.unlink(missing_ok=True)
 
     def delete_document(self, document_id: str) -> int:
         """

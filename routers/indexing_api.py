@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, s
 from api_models import IndexRequest, IndexResponse
 from services import get_indexer, encrypted_pdfs_encountered
 from auth import require_api_key, require_permission
+from indexing_worker import index_write_lock, run_in_indexing_worker
 from document_processor import (
     UnsupportedFormatError,
     DocumentProcessingError,
@@ -55,6 +56,9 @@ def _may_replace_document(key_record: Optional[dict], document_id: str) -> bool:
 def _assign_owner_if_authenticated(key_record: Optional[dict], document_id: Optional[str]) -> None:
     """Auto-assign document ownership to the uploading user (auth mode only).
 
+    A document that already has an owner keeps it: an admin who replaces
+    someone's private document must not lock them out of it.
+
     Best-effort: a failure leaves the document with the default shared
     visibility (same as before this feature) and must not fail the indexing
     that already succeeded.
@@ -62,11 +66,17 @@ def _assign_owner_if_authenticated(key_record: Optional[dict], document_id: Opti
     if not document_id:
         return
     try:
-        from document_visibility import resolve_user_id_for_key_record, set_document_owner
-        user_id = resolve_user_id_for_key_record(key_record)
-        if user_id:
-            set_document_owner(document_id, user_id)
-            logger.info(f"Assigned owner {user_id} to document {document_id}")
+        from document_visibility import (
+            get_document_visibility,
+            resolve_user_id_for_key_record,
+            set_document_owner,
+        )
+        # A scheduled scan could otherwise replace the rows during the update.
+        with index_write_lock:
+            user_id = resolve_user_id_for_key_record(key_record)
+            if user_id and not (get_document_visibility(document_id) or {}).get("owner_id"):
+                set_document_owner(document_id, user_id)
+                logger.info(f"Assigned owner {user_id} to document {document_id}")
     except Exception as e:
         logger.warning(f"Could not auto-assign owner for document {document_id}: {e}")
 
@@ -86,12 +96,19 @@ async def index_document(
         # owned document (and taking ownership afterwards) is restricted to
         # its owner or an admin. Checked via callback so identical-hash
         # re-index requests still skip cleanly for everyone.
-        result = idx.index_document(
-            source_uri=request.source_uri,
-            force_reindex=request.force_reindex,
-            custom_metadata=request.metadata,
-            may_replace=lambda doc_id: _may_replace_document(key_record, doc_id)
-        )
+        def index_and_assign_owner() -> dict:
+            outcome = idx.index_document(
+                source_uri=request.source_uri,
+                force_reindex=request.force_reindex,
+                custom_metadata=request.metadata,
+                may_replace=lambda doc_id: _may_replace_document(key_record, doc_id)
+            )
+            # In the same job, so the next queued request already sees the owner.
+            if outcome['status'] == 'success':
+                _assign_owner_if_authenticated(key_record, outcome.get('document_id'))
+            return outcome
+
+        result = await run_in_indexing_worker(index_and_assign_owner)
 
         if result['status'] == 'error':
             complete_run(run_id, status="failed", files_scanned=1, files_failed=1,
@@ -103,8 +120,6 @@ async def index_document(
 
         added = 1 if result.get('status') == 'success' else 0
         skipped = 1 if result.get('status') == 'skipped' else 0
-        if added:
-            _assign_owner_if_authenticated(key_record, result.get('document_id'))
         complete_run(run_id, status="success", files_scanned=1,
                      files_added=added, files_skipped=skipped)
         return IndexResponse(**result)
@@ -126,6 +141,127 @@ async def index_document(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Indexing failed: {str(e)}"
         )
+
+
+def _remove_temp_file(temp_path: Optional[str]) -> None:
+    """Best-effort removal of an upload's temporary file."""
+    if temp_path and os.path.exists(temp_path):
+        try:
+            os.remove(temp_path)
+            logger.debug(f"Cleaned up temp file: {temp_path}")
+        except Exception as e:
+            logger.warning(f"Failed to clean up temp file {temp_path}: {e}")
+
+
+def _index_uploaded_file(
+    *,
+    idx: Any,
+    run_id: Any,
+    temp_path: str,
+    document_id: str,
+    display_name: str,
+    file_hash: str,
+    metadata: dict[str, Any],
+    force_reindex: bool,
+    custom_source_uri: Optional[str],
+    ocr_mode: Optional[str],
+    key_record: Optional[dict],
+) -> IndexResponse:
+    """Parse, embed and store an uploaded file (runs on the indexing worker).
+
+    Removes the temporary file when done. Errors propagate to the route, which
+    maps them to HTTP responses.
+    """
+    from indexing_runs import complete_run
+
+    try:
+        existing_doc = idx.repository.get_document_by_id(document_id)
+        if not force_reindex and existing_doc:
+            existing_hash = (existing_doc.get('metadata') or {}).get('file_hash')
+            if existing_hash and existing_hash == file_hash:
+                complete_run(run_id, status="success", files_scanned=1, files_skipped=1)
+                return IndexResponse(
+                    status='skipped',
+                    document_id=document_id,
+                    source_uri=display_name,
+                    chunks_indexed=0,
+                    message='Document already indexed with matching file hash'
+                )
+            logger.info(
+                "Existing upload %s will be reindexed because file hash changed or is missing",
+                document_id,
+            )
+
+        # Past this point an existing document would be deleted and replaced —
+        # identical-hash re-uploads skipped above and never hit this guard.
+        if existing_doc and not _may_replace_document(key_record, document_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="A document with this name belongs to another user; "
+                       "only its owner or an admin can replace it.",
+            )
+
+        # Process document from temp file
+        processed_doc = idx.processor.process(
+            source_uri=temp_path,
+            custom_metadata=metadata,
+            ocr_mode=ocr_mode  # Pass OCR mode to processor
+        )
+
+        # Regenerate document_id based on the display name (not temp path)
+        processed_doc.document_id = document_id
+        processed_doc.source_uri = display_name
+        processed_doc.metadata['source_uri'] = display_name
+        processed_doc.metadata['document_id'] = processed_doc.document_id
+        if custom_source_uri:
+            processed_doc.metadata['custom_source_uri'] = custom_source_uri
+
+        # Generate embeddings
+        logger.info(f"Generating embeddings for {len(processed_doc.chunks)} chunks...")
+        chunk_texts = processed_doc.get_chunk_texts()
+        embeddings = idx.embedding_service.encode_batch(chunk_texts, show_progress=False)
+
+        # Prepare chunks for insertion
+        chunks_data = []
+        for i, (chunk, embedding) in enumerate(zip(processed_doc.chunks, embeddings)):
+            chunks_data.append((
+                processed_doc.document_id,
+                i,
+                chunk.page_content,
+                processed_doc.source_uri,  # This is now the original filename
+                embedding,
+                processed_doc.metadata  # Include metadata
+            ))
+
+        from config import get_config
+        config = get_config()
+        from indexing_write_transaction import write_indexed_document
+        write_indexed_document(
+            repository=idx.repository,
+            document_id=processed_doc.document_id,
+            source_uri=processed_doc.source_uri,
+            chunks_data=chunks_data,
+            doc_metadata=processed_doc.metadata,
+            replace_existing=bool(existing_doc),
+            lancedb_enabled=bool(getattr(config.retrieval, "lancedb_enabled", False)),
+            rebuild_fts=True,
+            operation_label="uploaded document",
+        )
+
+        logger.info(f"✓ Successfully indexed document: {processed_doc.document_id}")
+
+        _assign_owner_if_authenticated(key_record, processed_doc.document_id)
+        complete_run(run_id, status="success", files_scanned=1,
+                     files_added=1 if not force_reindex else 0,
+                     files_updated=1 if force_reindex else 0)
+        return IndexResponse(
+            status='success',
+            document_id=processed_doc.document_id,
+            source_uri=processed_doc.source_uri,
+            chunks_indexed=len(chunks_data)
+        )
+    finally:
+        _remove_temp_file(temp_path)
 
 
 @indexing_router.post("/upload-and-index", response_model=IndexResponse)
@@ -213,90 +349,22 @@ async def upload_and_index(
         if document_type:
             metadata['type'] = document_type
 
-        existing_doc = idx.repository.get_document_by_id(document_id)
-        if not force_reindex and existing_doc:
-            existing_hash = (existing_doc.get('metadata') or {}).get('file_hash')
-            if existing_hash and existing_hash == uploaded_file_hash:
-                complete_run(run_id, status="success", files_scanned=1, files_skipped=1)
-                return IndexResponse(
-                    status='skipped',
-                    document_id=document_id,
-                    source_uri=display_name,
-                    chunks_indexed=0,
-                    message='Document already indexed with matching file hash'
-                )
-            logger.info(
-                "Existing upload %s will be reindexed because file hash changed or is missing",
-                document_id,
-            )
-
-        # Past this point an existing document would be deleted and replaced —
-        # identical-hash re-uploads skipped above and never hit this guard.
-        if existing_doc and not _may_replace_document(key_record, document_id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="A document with this name belongs to another user; "
-                       "only its owner or an admin can replace it.",
-            )
-
-        # Process document from temp file
-        processed_doc = idx.processor.process(
-            source_uri=temp_path,
-            custom_metadata=metadata,
-            ocr_mode=ocr_mode  # Pass OCR mode to processor
-        )
-
-        # Regenerate document_id based on the display name (not temp path)
-        processed_doc.document_id = document_id
-        processed_doc.source_uri = display_name
-        processed_doc.metadata['source_uri'] = display_name
-        processed_doc.metadata['document_id'] = processed_doc.document_id
-        if custom_source_uri:
-            processed_doc.metadata['custom_source_uri'] = custom_source_uri
-
-        # Generate embeddings
-        logger.info(f"Generating embeddings for {len(processed_doc.chunks)} chunks...")
-        chunk_texts = processed_doc.get_chunk_texts()
-        embeddings = idx.embedding_service.encode_batch(chunk_texts, show_progress=False)
-
-        # Prepare chunks for insertion
-        chunks_data = []
-        for i, (chunk, embedding) in enumerate(zip(processed_doc.chunks, embeddings)):
-            chunks_data.append((
-                processed_doc.document_id,
-                i,
-                chunk.page_content,
-                processed_doc.source_uri,  # This is now the original filename
-                embedding,
-                processed_doc.metadata  # Include metadata
-            ))
-
-        from config import get_config
-        config = get_config()
-        from indexing_write_transaction import write_indexed_document
-        write_indexed_document(
-            repository=idx.repository,
-            document_id=processed_doc.document_id,
-            source_uri=processed_doc.source_uri,
-            chunks_data=chunks_data,
-            doc_metadata=processed_doc.metadata,
-            replace_existing=bool(existing_doc),
-            lancedb_enabled=bool(getattr(config.retrieval, "lancedb_enabled", False)),
-            rebuild_fts=True,
-            operation_label="uploaded document",
-        )
-
-        logger.info(f"✓ Successfully indexed document: {processed_doc.document_id}")
-
-        _assign_owner_if_authenticated(key_record, processed_doc.document_id)
-        complete_run(run_id, status="success", files_scanned=1,
-                     files_added=1 if not force_reindex else 0,
-                     files_updated=1 if force_reindex else 0)
-        return IndexResponse(
-            status='success',
-            document_id=processed_doc.document_id,
-            source_uri=processed_doc.source_uri,
-            chunks_indexed=len(chunks_data)
+        # From here on the work is synchronous and slow, and the background job
+        # owns the temporary file.
+        job_temp_path, temp_path = temp_path, None
+        return await run_in_indexing_worker(
+            _index_uploaded_file,
+            idx=idx,
+            run_id=run_id,
+            temp_path=job_temp_path,
+            document_id=document_id,
+            display_name=display_name,
+            file_hash=uploaded_file_hash,
+            metadata=metadata,
+            force_reindex=force_reindex,
+            custom_source_uri=custom_source_uri,
+            ocr_mode=ocr_mode,
+            key_record=key_record,
         )
 
     except HTTPException:
@@ -361,13 +429,8 @@ async def upload_and_index(
             details={"source_uri": source}
         )
     finally:
-        # Clean up temporary file
-        if temp_path and os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-                logger.debug(f"Cleaned up temp file: {temp_path}")
-            except Exception as e:
-                logger.warning(f"Failed to clean up temp file {temp_path}: {e}")
+        # Only set if the upload failed before the background job took it over
+        _remove_temp_file(temp_path)
 
 
 @indexing_router.post("/documents/locks/acquire", tags=["Document Locks"], dependencies=[Depends(require_api_key)])

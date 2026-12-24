@@ -553,6 +553,7 @@ def scan_folder(
 
     try:
         from indexer_v2 import DocumentIndexer
+        from indexing_worker import index_write_lock
 
         indexer = DocumentIndexer()
 
@@ -573,7 +574,10 @@ def scan_folder(
                 fpath = os.path.join(root, fname)
                 scanned += 1
                 try:
-                    indexer.index_document(fpath, rebuild_fts=False)
+                    # Also covers the check whether the document exists, so a
+                    # delete or upload can't slip in before the write.
+                    with index_write_lock:
+                        indexer.index_document(fpath, rebuild_fts=False)
                     added += 1
                 except Exception as e:
                     failed += 1

@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Tuple
 from urllib.parse import urlparse
+from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +34,7 @@ def _delete_file(path: Path) -> None:
 
 def _delete_abandoned_dumps(backup_dir: Path) -> None:
     """Delete what a power cut left behind, but no dump that is still running."""
-    for partial in backup_dir.glob("*.sql.partial"):
+    for partial in backup_dir.glob("*.sql.*partial"):
         try:
             abandoned = time.time() - partial.stat().st_mtime > ABANDONED_AFTER_SECONDS
         except OSError:
@@ -67,7 +68,7 @@ def run_pg_dump_backup(
     backup_file = backup_dir / f"{prefix}_{timestamp}.sql"
     # Renamed when complete, so that a dump cut short, for example by a power
     # cut, is never mistaken for a backup.
-    partial_file = backup_dir / f"{backup_file.name}.partial"
+    partial_file = backup_dir / f"{backup_file.name}.{uuid4().hex[:8]}.partial"
 
     _delete_abandoned_dumps(backup_dir)
 

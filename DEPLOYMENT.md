@@ -66,7 +66,7 @@ version: '3.8'
 services:
   # PostgreSQL with pgvector
   db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg16-trixie
     container_name: rag_db
     restart: always
     environment:

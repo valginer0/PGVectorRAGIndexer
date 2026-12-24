@@ -93,6 +93,7 @@ def backup(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.database
 class TestRepair:
     def test_rebuilds_text_indexes_and_records_the_version(self, old_db, backup):
         assert outdated(old_db) == ["postgres", "rag", "template1"]

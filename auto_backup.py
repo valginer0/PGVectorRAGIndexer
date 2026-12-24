@@ -26,6 +26,7 @@ def run_pg_dump_backup(
     db_url: str,
     backup_dir: Optional[Path] = None,
     prefix: str = "auto_backup",
+    timeout: int = TIMEOUT_SECONDS,
 ) -> Optional[Path]:
     """Run pg_dump and save a timestamped .sql backup.
 
@@ -33,6 +34,7 @@ def run_pg_dump_backup(
         db_url: PostgreSQL connection string (postgresql://user:pass@host:port/db).
         backup_dir: Directory to write backup into. Defaults to /app/backups.
         prefix: Filename prefix (e.g. "pre_migrate", "startup_backup", "auto_backup").
+        timeout: Seconds after which pg_dump is stopped.
 
     Returns:
         Path to the backup file on success, None on failure.
@@ -63,7 +65,7 @@ def run_pg_dump_backup(
             env=env,
             capture_output=True,
             text=True,
-            timeout=TIMEOUT_SECONDS,
+            timeout=timeout,
         )
 
         if result.returncode == 0:
@@ -72,6 +74,7 @@ def run_pg_dump_backup(
             return backup_file
         else:
             logger.warning("pg_dump failed (exit %d): %s", result.returncode, result.stderr)
+            backup_file.unlink(missing_ok=True)
             return None
 
     except FileNotFoundError:
@@ -81,7 +84,9 @@ def run_pg_dump_backup(
         )
         return None
     except subprocess.TimeoutExpired:
-        logger.warning("pg_dump timed out after %d seconds — skipping backup", TIMEOUT_SECONDS)
+        logger.warning("pg_dump timed out after %d seconds — skipping backup", timeout)
+        # Half a dump must not be mistaken for a backup later.
+        backup_file.unlink(missing_ok=True)
         return None
     except Exception as e:
         logger.warning("Backup failed: %s", e)

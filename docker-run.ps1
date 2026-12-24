@@ -117,7 +117,7 @@ $composeFile = Join-Path $DeployDir "docker-compose.yml"
 $composeTemplate = @'
 services:
   db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg16-trixie
     container_name: vector_rag_db
     restart: always
     environment:

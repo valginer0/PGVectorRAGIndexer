@@ -53,7 +53,7 @@ def pg_container():
     """Start a PostgreSQL container for the test module."""
     global _container, _engine
     with PostgresContainer(
-        "pgvector/pgvector:pg16",
+        "pgvector/pgvector:pg16-trixie",
         username="test",
         password="test",
         dbname="testdb",

@@ -92,6 +92,7 @@ def test_incremental_indexing_flow(indexer, mock_repository, temp_workspace):
     assert result['status'] == 'skipped'
     assert result['reason'] == 'unchanged'
     assert not mock_repository.insert_chunks.called
+    assert not mock_repository.replace_document_chunks.called
     
     # --- PHASE 3: Changed File (Should Update) ---
     # Update file content
@@ -101,14 +102,13 @@ def test_incremental_indexing_flow(indexer, mock_repository, temp_workspace):
     
     # Repository still returns OLD hash (v1)
     mock_repository.insert_chunks.reset_mock()
-    mock_repository.delete_document.reset_mock()
+    mock_repository.replace_document_chunks.reset_mock()
     
     result = indexer.index_document(source_uri)
     
     assert result['status'] == 'success'
-    # Should delete old doc and insert new chunks
-    assert mock_repository.delete_document.called
-    assert mock_repository.insert_chunks.called
+    # Should replace the old doc in one transaction
+    assert mock_repository.replace_document_chunks.called
     
     # --- PHASE 4: Force Reindex (Should Update even if hash matches) ---
     # Setup: DB has v2 hash now (simulated)
@@ -117,7 +117,7 @@ def test_incremental_indexing_flow(indexer, mock_repository, temp_workspace):
         'metadata': {'file_hash': v2_hash}
     }
     mock_repository.insert_chunks.reset_mock()
-    mock_repository.delete_document.reset_mock()
+    mock_repository.replace_document_chunks.reset_mock()
     
     # Note: File on disk is still v2 content, so hashes match.
     # Without force, it would skip.
@@ -125,6 +125,5 @@ def test_incremental_indexing_flow(indexer, mock_repository, temp_workspace):
     result = indexer.index_document(source_uri, force_reindex=True)
     
     assert result['status'] == 'success'
-    assert mock_repository.delete_document.called
-    assert mock_repository.insert_chunks.called
+    assert mock_repository.replace_document_chunks.called
 

@@ -35,6 +35,23 @@ def _fake_processed_doc(doc_id="doc-1", source="t.txt", n_chunks=2, file_hash="n
     return doc
 
 
+def _failing_replacement(repo):
+    """Make the replacement transaction fail (PostgreSQL rolls it back itself)."""
+    repo.replace_document_chunks.side_effect = RuntimeError("insert blew up")
+
+
+def _recording_replacements(repo):
+    """Record replacement transactions."""
+    replacements = []
+
+    def replace(document_id, chunks):
+        replacements.append(chunks)
+        return len(chunks)
+
+    repo.replace_document_chunks.side_effect = replace
+    return replacements
+
+
 def _failing_first_insert(repo):
     """Make repo.insert_chunks fail on the first (replacement) insert only."""
     inserts = []
@@ -88,6 +105,7 @@ def test_index_guard_denies_replacement_of_existing_doc():
 
     repo.delete_document.assert_not_called()
     repo.insert_chunks.assert_not_called()
+    repo.replace_document_chunks.assert_not_called()
 
 
 def test_index_guard_allows_owner_replacement():
@@ -98,8 +116,10 @@ def test_index_guard_allows_owner_replacement():
 
     assert res["status"] == "success"
     repo.get_document_chunks_for_reinsert.assert_called_once_with("doc-1")
-    repo.delete_document.assert_called_once_with("doc-1")
-    repo.insert_chunks.assert_called_once()
+    # One transaction, never a separate delete followed by an insert.
+    repo.replace_document_chunks.assert_called_once()
+    repo.delete_document.assert_not_called()
+    repo.insert_chunks.assert_not_called()
 
 
 def test_index_guard_not_consulted_for_new_document():
@@ -132,24 +152,23 @@ def test_index_guard_not_consulted_for_identical_hash_skip():
 # ---------------------------------------------------------------------------
 
 
-def test_index_replacement_restores_old_doc_on_insert_failure():
+def test_index_replacement_keeps_old_doc_on_insert_failure():
     repo = _repo_with_existing()
-    inserts = _failing_first_insert(repo)
+    _failing_replacement(repo)
     idx = _make_indexer(repo)
 
     res = idx.index_document("t.txt", force_reindex=True)
 
     assert res["status"] == "error"
-    # Delete #1 removes the old version, delete #2 clears the failed replacement.
-    assert repo.delete_document.call_count == 2
-    # The second insert restored the backed-up old chunks.
-    assert inserts[-1] == BACKUP_CHUNKS
+    # The database rolled back to the old version, so nothing may touch it again.
+    repo.replace_document_chunks.assert_called_once()
+    repo.delete_document.assert_not_called()
+    repo.insert_chunks.assert_not_called()
 
 
 def test_index_replacement_restores_old_doc_on_lancedb_failure(monkeypatch):
     repo = _repo_with_existing()
-    inserts = []
-    repo.insert_chunks.side_effect = lambda chunks: inserts.append(chunks) or len(chunks)
+    replacements = _recording_replacements(repo)
 
     adapter = MagicMock()
     adapter.upsert_document.side_effect = RuntimeError("LanceDB disk full")
@@ -161,9 +180,9 @@ def test_index_replacement_restores_old_doc_on_lancedb_failure(monkeypatch):
 
     assert res["status"] == "error"
     assert "disk full" in res["message"]
-    # New chunks inserted, then the backup restored after the LanceDB failure.
-    assert len(inserts) == 2
-    assert inserts[-1] == BACKUP_CHUNKS
+    # New chunks stored, then the backup restored after the LanceDB failure.
+    assert len(replacements) == 2
+    assert replacements[-1] == BACKUP_CHUNKS
     # Partial LanceDB replacement removed so drift repair resyncs from PostgreSQL.
     adapter.delete_document.assert_called_with("doc-1")
 
@@ -177,8 +196,9 @@ def test_index_no_rollback_inserts_for_brand_new_doc_failure():
     res = idx.index_document("t.txt")
 
     assert res["status"] == "error"
-    # Nothing to restore: only the failed insert happened, plus a cleanup delete.
+    # Nothing to restore, and nothing was committed that would need cleaning up.
     assert len(inserts) == 1
+    repo.delete_document.assert_not_called()
     repo.get_document_chunks_for_reinsert.assert_not_called()
 
 
@@ -254,13 +274,13 @@ async def test_index_route_wires_overwrite_guard(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-async def test_upload_replacement_restores_old_doc_on_failure(monkeypatch):
+async def test_upload_replacement_keeps_old_doc_on_failure(monkeypatch):
     import routers.indexing_api as mod
     from fastapi import HTTPException
     from starlette.datastructures import UploadFile as StarletteUploadFile
 
     repo = _repo_with_existing(file_hash="different-from-upload")
-    inserts = _failing_first_insert(repo)
+    _failing_replacement(repo)
 
     fake_idx = MagicMock()
     fake_idx.repository = repo
@@ -289,10 +309,10 @@ async def test_upload_replacement_restores_old_doc_on_failure(monkeypatch):
             key_record=None,
         )
 
-    # Old version deleted once for replacement, failed replacement cleared,
-    # then the backup restored.
-    assert repo.delete_document.call_count == 2
-    assert inserts[-1] == BACKUP_CHUNKS
+    # The database rolled back to the old version, so nothing may touch it again.
+    repo.replace_document_chunks.assert_called_once()
+    repo.delete_document.assert_not_called()
+    repo.insert_chunks.assert_not_called()
 
 
 async def test_upload_replacement_restores_old_doc_on_lancedb_failure(monkeypatch):
@@ -301,8 +321,7 @@ async def test_upload_replacement_restores_old_doc_on_lancedb_failure(monkeypatc
     from starlette.datastructures import UploadFile as StarletteUploadFile
 
     repo = _repo_with_existing(file_hash="different-from-upload")
-    inserts = []
-    repo.insert_chunks.side_effect = lambda chunks: inserts.append(chunks) or len(chunks)
+    replacements = _recording_replacements(repo)
 
     fake_idx = MagicMock()
     fake_idx.repository = repo
@@ -336,6 +355,240 @@ async def test_upload_replacement_restores_old_doc_on_lancedb_failure(monkeypatc
         )
 
     document_id = hashlib.sha256(b"t.txt").hexdigest()[:16]
-    assert len(inserts) == 2
-    assert inserts[-1] == BACKUP_CHUNKS
+    assert len(replacements) == 2
+    assert replacements[-1] == BACKUP_CHUNKS
     adapter.delete_document.assert_called_with(document_id)
+
+
+# ---------------------------------------------------------------------------
+# Order of the two stores during a replacement
+# ---------------------------------------------------------------------------
+
+
+def _write_replacement(repo, adapter, monkeypatch):
+    from indexing_write_transaction import write_indexed_document
+
+    monkeypatch.setattr("services.get_lancedb_adapter", lambda: adapter)
+    write_indexed_document(
+        repository=repo,
+        document_id="doc-1",
+        source_uri="t.txt",
+        chunks_data=[("doc-1", 0, "new", "t.txt", [0.1], {})],
+        doc_metadata={},
+        replace_existing=True,
+        lancedb_enabled=True,
+    )
+
+
+@pytest.fixture
+def marker_adapter(tmp_path):
+    """The real marker functions, with the LanceDB tables mocked away."""
+    from lancedb_adapter import BackendLanceDBAdapter
+
+    adapter = BackendLanceDBAdapter.__new__(BackendLanceDBAdapter)
+    adapter.db_path = tmp_path
+    adapter.upsert_document = MagicMock()
+    adapter.delete_document = MagicMock()
+    adapter.rebuild_fts_index = MagicMock()
+    return adapter
+
+
+def test_marker_covers_the_time_between_the_two_stores(marker_adapter, monkeypatch):
+    """A crash anywhere between the commit and the LanceDB write leaves a marker."""
+    seen = {}
+    repo = _repo_with_existing()
+    repo.replace_document_chunks.side_effect = lambda *a: seen.update(
+        commit=len(marker_adapter.interrupted_replacements())
+    )
+    marker_adapter.upsert_document.side_effect = lambda **kw: seen.update(
+        upsert=len(marker_adapter.interrupted_replacements())
+    )
+
+    _write_replacement(repo, marker_adapter, monkeypatch)
+
+    assert seen == {"commit": 1, "upsert": 1}
+    assert marker_adapter.interrupted_replacements() == []
+    # The old version stays searchable until the new one is stored.
+    marker_adapter.delete_document.assert_not_called()
+
+
+def test_failed_postgres_write_leaves_no_marker(marker_adapter, monkeypatch):
+    repo = _repo_with_existing()
+    _failing_replacement(repo)
+
+    with pytest.raises(RuntimeError):
+        _write_replacement(repo, marker_adapter, monkeypatch)
+
+    # Nothing changed in either store, so no index rebuild is needed.
+    assert marker_adapter.interrupted_replacements() == []
+    marker_adapter.upsert_document.assert_not_called()
+
+
+def test_lost_connection_during_commit_leaves_the_marker(marker_adapter, monkeypatch):
+    """The write reports a failure, but PostgreSQL has stored the new version."""
+    repo = _repo_with_existing()
+    _failing_replacement(repo)
+    repo.get_document_chunks_for_reinsert.side_effect = [
+        BACKUP_CHUNKS, [("doc-1", 0, "new", "t.txt", [0.1], {})],
+    ]
+
+    with pytest.raises(RuntimeError):
+        _write_replacement(repo, marker_adapter, monkeypatch)
+
+    assert len(marker_adapter.interrupted_replacements()) == 1
+
+
+def test_metadata_only_change_is_noticed_after_a_lost_connection(marker_adapter, monkeypatch):
+    repo = _repo_with_existing()
+    _failing_replacement(repo)
+    changed = [row[:5] + ({"file_hash": "oldhash", "type": "contract"},) for row in BACKUP_CHUNKS]
+    repo.get_document_chunks_for_reinsert.side_effect = [BACKUP_CHUNKS, changed]
+
+    with pytest.raises(RuntimeError):
+        _write_replacement(repo, marker_adapter, monkeypatch)
+
+    assert len(marker_adapter.interrupted_replacements()) == 1
+
+
+@pytest.mark.parametrize("failing_step", ["upsert_document", "rebuild_fts_index"])
+def test_failed_lancedb_write_leaves_the_marker(marker_adapter, monkeypatch, failing_step):
+    repo = _repo_with_existing()
+    getattr(marker_adapter, failing_step).side_effect = RuntimeError("LanceDB disk full")
+
+    with pytest.raises(RuntimeError):
+        _write_replacement(repo, marker_adapter, monkeypatch)
+
+    assert len(marker_adapter.interrupted_replacements()) == 1
+
+
+# ---------------------------------------------------------------------------
+# Replacement transaction against a real database
+# ---------------------------------------------------------------------------
+
+
+def _db_chunks(text, n, doc_id="doc-1"):
+    return [(doc_id, i, f"{text} {i}", "t.txt", [0.1] * 384, {"v": text}) for i in range(n)]
+
+
+def _db_texts(repo, doc_id="doc-1"):
+    return [row[2] for row in repo.get_document_chunks_for_reinsert(doc_id)]
+
+
+@pytest.mark.database
+def test_replace_document_chunks_replaces_only_that_document(db_manager):
+    from database import DocumentRepository
+
+    repo = DocumentRepository(db_manager)
+    repo.insert_chunks(_db_chunks("old", 3))
+    repo.insert_chunks(_db_chunks("other", 2, doc_id="doc-2"))
+
+    assert repo.replace_document_chunks("doc-1", _db_chunks("new", 2)) == 2
+
+    assert _db_texts(repo) == ["new 0", "new 1"]
+    assert _db_texts(repo, "doc-2") == ["other 0", "other 1"]
+
+
+@pytest.mark.database
+def test_replace_document_chunks_is_invisible_until_commit(db_manager, monkeypatch):
+    """Another connection sees the complete old version until the commit.
+
+    A process killed at this point leaves the same state behind.
+    """
+    import database
+
+    repo = database.DocumentRepository(db_manager)
+    repo.insert_chunks(_db_chunks("old", 3))
+    seen = []
+    real_execute_values = database.execute_values
+
+    def insert_then_look(*args, **kwargs):
+        real_execute_values(*args, **kwargs)
+        seen.append(_db_texts(repo))
+
+    monkeypatch.setattr(database, "execute_values", insert_then_look)
+    repo.replace_document_chunks("doc-1", _db_chunks("new", 2))
+
+    assert seen == [["old 0", "old 1", "old 2"]]
+    assert _db_texts(repo) == ["new 0", "new 1"]
+
+
+@pytest.mark.database
+def test_replace_document_chunks_rolls_back_on_failure(db_manager):
+    from database import DatabaseError, DocumentRepository
+
+    repo = DocumentRepository(db_manager)
+    repo.insert_chunks(_db_chunks("old", 3))
+
+    duplicate_index = _db_chunks("new", 1) + _db_chunks("new", 1)
+    with pytest.raises(DatabaseError):
+        repo.replace_document_chunks("doc-1", duplicate_index)
+
+    assert _db_texts(repo) == ["old 0", "old 1", "old 2"]
+
+
+@pytest.mark.database
+def test_document_deleted_meanwhile_is_not_brought_back(db_manager):
+    from database import DatabaseError, DocumentRepository
+
+    repo = DocumentRepository(db_manager)
+    with pytest.raises(DatabaseError, match="no longer exists"):
+        repo.replace_document_chunks("doc-1", _db_chunks("new", 2))
+
+    assert _db_texts(repo) == []
+
+
+@pytest.mark.database
+def test_replacing_a_private_document_keeps_it_private(db_manager):
+    from database import DocumentRepository
+
+    repo = DocumentRepository(db_manager)
+    repo.insert_chunks(_db_chunks("old", 3))
+    with db_manager.get_cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO users (id, display_name) VALUES ('replace-u1', 'Owner') "
+            "ON CONFLICT (id) DO NOTHING"
+        )
+        cursor.execute(
+            "UPDATE document_chunks SET owner_id = 'replace-u1', visibility = 'private'"
+        )
+
+    repo.replace_document_chunks("doc-1", _db_chunks("new", 2))
+
+    with db_manager.get_cursor() as cursor:
+        cursor.execute("SELECT text_content, owner_id, visibility FROM document_chunks ORDER BY 1")
+        assert cursor.fetchall() == [
+            ("new 0", "replace-u1", "private"),
+            ("new 1", "replace-u1", "private"),
+        ]
+
+
+@pytest.mark.database
+def test_failed_analyze_does_not_fail_a_stored_replacement(db_manager, monkeypatch):
+    from database import ConnectionPoolError, DocumentRepository
+
+    repo = DocumentRepository(db_manager)
+    repo.insert_chunks(_db_chunks("old", 3))
+
+    def fail(*args, **kwargs):
+        raise ConnectionPoolError("connection lost")
+
+    monkeypatch.setattr(db_manager, "execute_query", fail)
+    assert repo.replace_document_chunks("doc-1", _db_chunks("new", 2)) == 2
+
+
+# ---------------------------------------------------------------------------
+# Ownership
+# ---------------------------------------------------------------------------
+
+
+def test_replacing_a_document_keeps_its_owner(monkeypatch):
+    import routers.indexing_api as mod
+
+    set_owner = MagicMock()
+    monkeypatch.setattr("document_visibility.resolve_user_id_for_key_record", lambda key: "admin")
+    monkeypatch.setattr("document_visibility.set_document_owner", set_owner)
+    monkeypatch.setattr(
+        "document_visibility.get_document_visibility", lambda doc_id: {"owner_id": "someone"}
+    )
+    mod._assign_owner_if_authenticated({"id": 1}, "doc-1")
+    set_owner.assert_not_called()

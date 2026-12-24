@@ -6,7 +6,9 @@ mcp>=1.0.0
 
 # Core dependencies
 psycopg2-binary>=2.9.9
-pgvector>=0.2.4
+# pgvector 0.5 returns Vector objects instead of arrays, which breaks the LanceDB
+# repair sync (ArrowTypeError). Validated against pgvector 0.4.2.
+pgvector>=0.2.4,<0.5
 python-dotenv>=1.0.0
 watchdog>=3.0.0
 xxhash>=3.4.1
@@ -59,7 +61,9 @@ filelock>=3.13.0
 
 # Database migrations
 alembic>=1.13.0
-sqlalchemy>=2.0.0
+# SQLAlchemy 2.1 makes psycopg (v3) the default driver for postgresql:// URLs, so
+# migrations fail with "No module named 'psycopg'". Validated against 2.0.46.
+sqlalchemy>=2.0.0,<2.1
 
 # License key validation
 PyJWT>=2.8.0

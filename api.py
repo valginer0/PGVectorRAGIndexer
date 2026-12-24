@@ -131,6 +131,15 @@ def _run_startup():
             except Exception as e:
                 logger.warning("[init] Startup backup failed (non-fatal): %s", e)
 
+        # Check the search index once now. Until a check has passed, a search
+        # that arrives during an upload is told to wait.
+        from config import get_config
+        if get_config().retrieval.lancedb_enabled:
+            try:
+                get_retriever().check_readiness()
+            except Exception as e:
+                logger.warning("[init] Search index check failed (non-fatal): %s", e)
+
         services.init_complete = True
     except Exception as e:
         logger.error(f"[init] Failed to initialize services: {e}", exc_info=True)

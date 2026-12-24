@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from config import get_config
 from database import get_db_manager, DocumentRepository
 from embeddings import get_embedding_service
+from indexing_worker import index_write_lock
 from document_processor import DocumentProcessor, convert_windows_path, DocumentProcessingError, EncryptedPDFError
 
 # Configure logging
@@ -269,31 +270,32 @@ class DocumentIndexer:
             logger.warning(f"Document not found: {document_id}")
             return False
 
-        mutation_active = bool(getattr(self.config.retrieval, "lancedb_enabled", False))
-        if mutation_active:
-            from retriever_v2 import begin_lancedb_mutation
-            begin_lancedb_mutation()
-        try:
-            # Dual-delete from LanceDB first if enabled to prevent split-brain if LanceDB fails
-            if getattr(self.config.retrieval, "lancedb_enabled", False):
-                try:
+        lancedb_enabled = bool(getattr(self.config.retrieval, "lancedb_enabled", False))
+        with index_write_lock:
+            if lancedb_enabled:
+                from retriever_v2 import begin_lancedb_mutation
+                begin_lancedb_mutation()
+            try:
+                # Dual-delete from LanceDB first if enabled to prevent split-brain if LanceDB fails
+                if lancedb_enabled:
                     from services import get_lancedb_adapter
                     get_lancedb_adapter().delete_document(document_id)
-                except Exception as e:
-                    logger.error(f"Failed to dual-delete document from LanceDB: {e}", exc_info=True)
-                    from retriever_v2 import invalidate_lancedb_cache
-                    invalidate_lancedb_cache()
-                    raise
 
-            deleted_count = self.repository.delete_document(document_id)
+                deleted_count = self.repository.delete_document(document_id)
 
-            # Invalidate readiness cache on successful delete
-            from retriever_v2 import invalidate_lancedb_cache
-            invalidate_lancedb_cache()
-        finally:
-            if mutation_active:
-                from retriever_v2 import end_lancedb_mutation
-                end_lancedb_mutation()
+                # Invalidate readiness cache on successful delete
+                from retriever_v2 import invalidate_lancedb_cache
+                invalidate_lancedb_cache()
+            except Exception as e:
+                # Either store may have failed, so they may now differ.
+                logger.error(f"Failed to dual-delete document: {e}", exc_info=True)
+                from retriever_v2 import distrust_lancedb_index
+                distrust_lancedb_index()
+                raise
+            finally:
+                if lancedb_enabled:
+                    from retriever_v2 import end_lancedb_mutation
+                    end_lancedb_mutation()
 
         logger.info(f"Deleted document {document_id} ({deleted_count} chunks)")
         return True

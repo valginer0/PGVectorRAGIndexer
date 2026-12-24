@@ -6,6 +6,7 @@ import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from auth import require_api_key, require_admin, require_permission, is_auth_required
+from indexing_worker import holding_index_write_lock, run_in_indexing_worker
 
 logger = logging.getLogger(__name__)
 
@@ -80,30 +81,36 @@ async def set_document_visibility_endpoint(
         set_document_owner,
     )
     try:
-        if not _may_change_visibility(key_record, document_id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You can only change visibility of documents you own "
-                       "(documents.visibility.all required for others' documents).",
-            )
         body = await request.json()
         visibility = body.get("visibility")
         owner_id = body.get("owner_id")
 
-        if owner_id and is_auth_required(request):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Changing owner_id requires admin privileges. Use POST /documents/{id}/transfer.",
-            )
+        # Check and change together on the indexing worker, so that neither can
+        # interleave with a replacement of the same document.
+        @holding_index_write_lock
+        def change() -> int:
+            if not _may_change_visibility(key_record, document_id):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You can only change visibility of documents you own "
+                           "(documents.visibility.all required for others' documents).",
+                )
+            if owner_id and is_auth_required(request):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Changing owner_id requires admin privileges. Use POST /documents/{id}/transfer.",
+                )
 
-        if visibility and owner_id:
-            updated = set_document_owner_and_visibility(document_id, owner_id, visibility)
-        elif visibility:
-            updated = set_document_visibility(document_id, visibility)
-        elif owner_id:
-            updated = set_document_owner(document_id, owner_id)
-        else:
-            raise HTTPException(status_code=400, detail="Provide 'visibility' and/or 'owner_id'")
+            if visibility and owner_id:
+                return set_document_owner_and_visibility(document_id, owner_id, visibility)
+            elif visibility:
+                return set_document_visibility(document_id, visibility)
+            elif owner_id:
+                return set_document_owner(document_id, owner_id)
+            else:
+                raise HTTPException(status_code=400, detail="Provide 'visibility' and/or 'owner_id'")
+
+        updated = await run_in_indexing_worker(change)
 
         if updated == -1:
             raise HTTPException(status_code=400, detail="Invalid visibility value. Use 'shared' or 'private'.")
@@ -136,7 +143,9 @@ async def transfer_document_ownership_endpoint(document_id: str, request: Reques
         if not new_owner_id:
             raise HTTPException(status_code=400, detail="'new_owner_id' is required")
 
-        updated = transfer_ownership(document_id, new_owner_id)
+        updated = await run_in_indexing_worker(
+            holding_index_write_lock(transfer_ownership), document_id, new_owner_id
+        )
         if updated == 0:
             raise HTTPException(status_code=404, detail="Document not found")
 
@@ -205,7 +214,9 @@ async def bulk_set_visibility_endpoint(request: Request):
         if not document_ids or not visibility:
             raise HTTPException(status_code=400, detail="'document_ids' and 'visibility' are required")
 
-        updated = bulk_set_visibility(document_ids, visibility)
+        updated = await run_in_indexing_worker(
+            holding_index_write_lock(bulk_set_visibility), document_ids, visibility
+        )
         if updated == -1:
             raise HTTPException(status_code=400, detail="Invalid visibility value. Use 'shared' or 'private'.")
 

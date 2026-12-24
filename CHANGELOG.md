@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **A document could disappear from the library if the server stopped while a
+  new version of it was being stored.** The old version was deleted in one
+  database transaction and the new one inserted in another, so a crash, a
+  forced stop or a power cut in between left neither. Your original file was
+  never affected, only the indexed copy. Replacing a document is now a single
+  transaction: until it completes, the old version stays in place. A marker on
+  disk also records replacements that were interrupted before the search index
+  was updated, so the index is rebuilt instead of possibly showing the old text
+- **Replacing a private document made it visible to all users.** The new version
+  was stored with the default "shared" visibility. A replaced document now keeps
+  its owner and visibility, also when an admin replaces it. This affects only
+  installations with user accounts. Documents that were replaced after being
+  marked private should be checked and marked private again
+- **Uploading a large document froze everything else.** Reading, embedding and
+  storing it ran on the server's event loop, so searches and even health checks
+  waited until it was finished. Uploads, `/index`, deletes, restores and manual
+  folder scans now run on a background worker, still one at a time and in order.
+  Searches during a replacement use the previous version until the new one is
+  stored; only during the final switch, a few hundredths of a second, can the
+  document be missing from a search
+- Loading a web page (30 s) and converting an old `.doc` file (3 minutes) now
+  have a time limit, so one stuck document can no longer hold up all uploads
+- An index check that overlaps a write no longer mistakes it for damage and
+  starts a full index rebuild, and searches keep working during back-to-back
+  writes
+- Fresh installs from source failed or could not repair the search index with
+  the newest SQLAlchemy (2.1) and pgvector (0.5) Python packages. Both are now
+  capped to the tested versions. The published Docker images were not affected
+
 ## [2.17.2] - 2026-09-10
 
 ### Fixed

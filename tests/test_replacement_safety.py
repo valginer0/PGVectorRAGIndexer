@@ -438,6 +438,18 @@ def test_lost_connection_during_commit_leaves_the_marker(marker_adapter, monkeyp
     assert len(marker_adapter.interrupted_replacements()) == 1
 
 
+def test_metadata_only_change_is_noticed_after_a_lost_connection(marker_adapter, monkeypatch):
+    repo = _repo_with_existing()
+    _failing_replacement(repo)
+    changed = [row[:5] + ({"file_hash": "oldhash", "type": "contract"},) for row in BACKUP_CHUNKS]
+    repo.get_document_chunks_for_reinsert.side_effect = [BACKUP_CHUNKS, changed]
+
+    with pytest.raises(RuntimeError):
+        _write_replacement(repo, marker_adapter, monkeypatch)
+
+    assert len(marker_adapter.interrupted_replacements()) == 1
+
+
 @pytest.mark.parametrize("failing_step", ["upsert_document", "rebuild_fts_index"])
 def test_failed_lancedb_write_leaves_the_marker(marker_adapter, monkeypatch, failing_step):
     repo = _repo_with_existing()

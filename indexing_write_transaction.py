@@ -167,6 +167,12 @@ def _write_indexed_document(
             end_lancedb_mutation()
 
 
+def _comparable(row: Any) -> tuple:
+    """A stored chunk with its embedding as a list (arrays don't compare to one bool)."""
+    document_id, chunk_index, text, source_uri, embedding, metadata = row
+    return document_id, chunk_index, text, source_uri, list(embedding), metadata
+
+
 def _clear_markers_if_unchanged(
     repository: Any, document_id: str, old_chunks: list[Any], markers: list[Any]
 ) -> None:
@@ -178,7 +184,7 @@ def _clear_markers_if_unchanged(
     """
     try:
         current = repository.get_document_chunks_for_reinsert(document_id)
-        if [row[:3] for row in current] == [row[:3] for row in old_chunks]:
+        if [_comparable(row) for row in current] == [_comparable(row) for row in old_chunks]:
             from services import get_lancedb_adapter
             get_lancedb_adapter().clear_markers(markers)
     except Exception as e:

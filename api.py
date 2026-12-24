@@ -48,24 +48,29 @@ def _check_database_collation():
     """Rebuild the text indexes if the database's sorting rules changed.
 
     Only the database that comes with RagVault is repaired. The owner of any
-    other database gets a message instead.
+    other database gets a message instead. No problem in here may stop the
+    server from starting, because searching still works.
     """
     import services
     from collation_repair import (
         CollationRepairError, collation_warning, repair_collation_if_needed,
     )
 
-    db_url = get_config().database.connection_string
-    if os.environ.get("DB_HOST") != "db":
-        message = collation_warning(db_url)
-        if message:
-            logger.warning("[init] %s", message)
-            services.recovery_message = message
-        return
+    bundled = os.environ.get("DB_HOST") == "db"
     try:
-        repair_collation_if_needed(db_url)
-        services.changes_blocked = None
+        db_url = get_config().database.connection_string
+        if bundled:
+            repair_collation_if_needed(db_url)
+            services.changes_blocked = None
+        else:
+            message = collation_warning(db_url)
+            if message:
+                logger.warning("[init] %s", message)
+                services.recovery_message = message
     except Exception as e:
+        if not bundled:
+            logger.warning("[init] Database sorting check failed: %s", e)
+            return
         if isinstance(e, CollationRepairError):
             reason = str(e)
         else:

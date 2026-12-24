@@ -39,7 +39,10 @@ class CollationRepairError(Exception):
 
 @contextmanager
 def _connect(db_url: str, dbname: str = None):
-    conn = psycopg2.connect(make_dsn(db_url, dbname=dbname) if dbname else db_url)
+    options = {"connect_timeout": 10}
+    if dbname:
+        options["dbname"] = dbname
+    conn = psycopg2.connect(make_dsn(db_url, **options))
     try:
         conn.autocommit = True
         with conn.cursor() as cur:

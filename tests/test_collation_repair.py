@@ -194,6 +194,13 @@ class TestStartup:
             api._check_database_collation()
         assert "check failed" in services.changes_blocked
 
+    def test_an_unexpected_error_with_a_foreign_database_is_only_logged(self, monkeypatch):
+        import api
+        monkeypatch.setenv("DB_HOST", "pg.example.com")
+        with patch("collation_repair.collation_warning", side_effect=ValueError("x")):
+            api._check_database_collation()
+        assert services.changes_blocked is None
+
     def test_success_allows_changes(self, monkeypatch):
         import api
         monkeypatch.setenv("DB_HOST", "db")
@@ -232,6 +239,12 @@ class TestBlockedChanges:
         assert response.status_code == 503
         assert response.json() == {"detail": "Changes are blocked."}
 
+    def test_key_use_is_not_recorded(self, client):
+        import auth
+        with patch("auth._get_db_connection") as connection:
+            auth.update_last_used(1)
+        connection.assert_not_called()
+
     @pytest.mark.parametrize("method,path", [
         ("GET", "/api"),
         ("POST", "/search"),
@@ -268,6 +281,7 @@ def test_the_backup_can_be_used_for_automatic_recovery(tmp_path):
 @pytest.mark.parametrize("returncode", [0, 1])
 def test_only_a_complete_dump_becomes_a_backup(tmp_path, returncode):
     from auto_backup import run_pg_dump_backup
+    (tmp_path / "auto_backup_20261224_120000.sql.partial").write_text("left by a power cut")
 
     def dump(command, **kwargs):
         target = Path(command[command.index("-f") + 1])

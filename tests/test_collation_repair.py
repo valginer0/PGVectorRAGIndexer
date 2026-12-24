@@ -5,6 +5,7 @@ The integration tests use a real PostgreSQL and make it look as if the database
 had been created on an older system, by changing the version it recorded.
 """
 
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -233,6 +234,7 @@ class TestBlockedChanges:
         ("DELETE", "/api/v1/documents/abc"),
         ("POST", "/api/v1/documents/restore"),
         ("DELETE", "/search"),
+        ("POST", "/api/v1/license/install"),
     ])
     def test_changes_are_refused(self, client, method, path):
         response = client.request(method, path)
@@ -281,7 +283,11 @@ def test_the_backup_can_be_used_for_automatic_recovery(tmp_path):
 @pytest.mark.parametrize("returncode", [0, 1])
 def test_only_a_complete_dump_becomes_a_backup(tmp_path, returncode):
     from auto_backup import run_pg_dump_backup
-    (tmp_path / "auto_backup_20261224_120000.sql.partial").write_text("left by a power cut")
+    abandoned = tmp_path / "auto_backup_20261224_120000.sql.partial"
+    running = tmp_path / "auto_backup_20261224_180000.sql.partial"
+    for partial in (abandoned, running):
+        partial.write_text("half")
+    os.utime(abandoned, (0, 0))
 
     def dump(command, **kwargs):
         target = Path(command[command.index("-f") + 1])
@@ -292,4 +298,4 @@ def test_only_a_complete_dump_becomes_a_backup(tmp_path, returncode):
     with patch("auto_backup.subprocess.run", side_effect=dump):
         result = run_pg_dump_backup("postgresql://localhost/x", tmp_path)
     assert (result is not None) == (returncode == 0)
-    assert list(tmp_path.iterdir()) == ([result] if result else [])
+    assert set(tmp_path.iterdir()) == ({result, running} if result else {running})

@@ -269,8 +269,6 @@ _READ_ONLY_POST_PATHS = {
     "/search",
     "/virtual-roots/resolve",
     "/documents/export",
-    "/license/install",
-    "/license/reload",
 }
 
 

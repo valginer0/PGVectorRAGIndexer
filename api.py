@@ -275,7 +275,11 @@ _READ_ONLY_POST_PATHS = {
 # Added first, so that the CORS headers below are also set on its answers
 @app.middleware("http")
 async def block_changes_during_repair(request, call_next):
-    """Refuse changes while the database indexes can't be trusted."""
+    """Refuse changes while the database indexes can't be trusted.
+
+    Signing out (a GET) stays possible: keeping a session open would be worse,
+    and the next rebuild also covers the rows it writes.
+    """
     import services
     if services.changes_blocked and request.method not in ("GET", "HEAD", "OPTIONS"):
         path = request.url.path.rstrip("/").removeprefix("/api/v1")

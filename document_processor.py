@@ -15,8 +15,8 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from pathlib import Path, PureWindowsPath
+from typing import Any, Dict, List, Optional, Tuple, Union
 import mimetypes
 from xml.etree import ElementTree as ET
 
@@ -565,6 +565,34 @@ class OfficeDocumentLoader(DocumentLoader):
                 return converted
         return None
 
+    @staticmethod
+    def _converter_paths(command: str, source_uri: str, output_dir: Path) -> Tuple[str, str, str]:
+        """Input path, output folder and profile URL in the form the converter needs.
+
+        From WSL the converter can be the Windows LibreOffice. It cannot open
+        Linux paths, and with a Linux profile path it does not even start: it
+        shows an error window that claims its bootstrap.ini is corrupt.
+        """
+        profile = output_dir / "profile"
+        if (
+            os.name == "nt"
+            or not command.lower().endswith(".exe")
+            or not shutil.which("wslpath")
+        ):
+            return source_uri, str(output_dir), profile.as_uri()
+
+        def to_windows(path: str) -> str:
+            return subprocess.check_output(
+                ["wslpath", "-w", path], text=True, timeout=10
+            ).strip()
+
+        windows_dir = to_windows(str(output_dir))
+        return (
+            to_windows(str(Path(source_uri).absolute())),
+            windows_dir,
+            (PureWindowsPath(windows_dir) / "profile").as_uri(),
+        )
+
     def _convert_doc_to_docx(self, source_uri: str) -> Optional[Path]:
         command = self._find_converter_command()
         if not command:
@@ -573,16 +601,23 @@ class OfficeDocumentLoader(DocumentLoader):
 
         with tempfile.TemporaryDirectory(prefix="doc_convert_") as tmpdir:
             output_dir = Path(tmpdir)
+            try:
+                source_arg, outdir_arg, profile_url = self._converter_paths(
+                    command, source_uri, output_dir
+                )
+            except Exception as exc:
+                logger.error(f"Could not prepare paths for {command}: {exc}")
+                return None
             cmd = [
                 command,
                 # Own profile: one left locked by a killed run would block later ones.
-                f"-env:UserInstallation={(output_dir / 'profile').as_uri()}",
+                f"-env:UserInstallation={profile_url}",
                 "--headless",
                 "--convert-to",
                 "docx",
                 "--outdir",
-                str(output_dir),
-                source_uri
+                outdir_arg,
+                source_arg
             ]
             try:
                 subprocess.run(

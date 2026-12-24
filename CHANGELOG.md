@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.17.3] - 2026-12-24
+
 ### Fixed
 - **A document could disappear from the library if the server stopped while a
   new version of it was being stored.** The old version was deleted in one

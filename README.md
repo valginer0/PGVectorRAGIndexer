@@ -1,4 +1,4 @@
-# PGVectorRAGIndexer v2.17.2
+# PGVectorRAGIndexer v2.17.3
 ![MCP Compatible](https://img.shields.io/badge/MCP-compatible-blue)
 
 **RagVault** — Self-hosted, privacy-first document search for individuals and organizations. Index PDFs, Word and Excel documents, presentations, text files, web content, and scanned documents. Find information using keywords or natural-language semantic search. Your documents stay on your own infrastructure.
@@ -110,9 +110,9 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ---
 
-## 🋹 What's New in v2.17.2
+## 🋹 What's New in v2.17.3
 
-### 🆕 Latest Fixes (v2.17.2)
+### 🆕 Latest Fixes (v2.17.3)
 
 - **✅ Safe Document Replacement**: A new version of a document is stored in one step. If the server stops in the middle, the previous version stays in place.
 - **✅ Private Documents Stay Private**: Replacing a document keeps its owner and visibility. On older versions, replacing a private document made it visible to all users; if you use accounts, check the documents you had marked private.
@@ -1033,8 +1033,8 @@ All development is maintained exclusively by PIVARO LLC to ensure code quality a
 
 
 
-**Version**: 2.17.2  
-**Last Updated**: 2026-09-10  
+**Version**: 2.17.3  
+**Last Updated**: 2026-12-24  
 **Status**: Production Ready ✅
 
 

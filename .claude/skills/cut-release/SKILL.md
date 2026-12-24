@@ -26,7 +26,7 @@ Parse `$ARGUMENTS`: bump type `major|minor|patch` or explicit `x.y.z`
 ## Phase 2 — Extra-docs sweep (things release.sh does NOT update)
 
 `scripts/update_version_docs.py` (invoked by release.sh) already handles:
-README.md, QUICK_START, DEPLOYMENT, USAGE_GUIDE, CHANGELOG.md (promotes
+README.md, QUICK_START, DEPLOYMENT, CHANGELOG.md (promotes
 `[Unreleased]`), and in the website repo package.json + index.html (hero
 version, footer version line, and the three `releases/download/v<ver>/...`
 URLs). Check what it does NOT:
@@ -41,6 +41,10 @@ URLs). Check what it does NOT:
    again and stays stale forever (the footer sat at 2.13.0 this way):
    `grep -rnE '[Vv]ersion [0-9]+\.[0-9]+\.[0-9]+|v[0-9]+\.[0-9]+\.[0-9]+' index.html demo.html`
    Flag any match that is not the NEW version.
+   The script stamps only the "What's New" HEADINGS in README.md and
+   QUICK_START.md. Rewrite the bullets under them for this release and move the
+   old ones under a "Recent" heading with their real version — otherwise old
+   fixes are relabelled as new ones (this happened from 2.14.9 to 2.17.2).
 2. CHANGELOG.md must have a meaningful `[Unreleased]` section describing this
    release. If it is empty/missing, draft entries from
    `git log --oneline <last-tag>..HEAD` and show the user before committing.

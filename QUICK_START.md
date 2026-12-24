@@ -8,6 +8,12 @@ Get up and running in 5 minutes!
 
 ## 🆕 What's New in v2.17.2
 
+- **Safe Document Replacement**: If the server stops while a new version of a document is being stored, the previous version stays in place.
+- **Private Documents Stay Private**: Replacing a document keeps its owner and visibility. On older versions, replacing a private document made it visible to all users; if you use accounts, check the documents you had marked private.
+- **Search While Indexing**: Uploading a large document no longer blocks searches and other requests.
+
+### Recent Features (v2.16.x)
+
 - **Folder-Scoped Search**: Scope a search to just one folder, or exclude a folder, on either search backend. In the Desktop App: right-click a folder in the Documents tree → **Search in This Folder** / **Exclude Folder from Search**, or use the scope chips in the Search tab. See [Folder-Scoped Search](#folder-scoped-search) below for the API form.
 - **`/health` reports the active search backend** (`"lancedb"` or `"postgres"`) so clients can tell which engine a default search uses.
 

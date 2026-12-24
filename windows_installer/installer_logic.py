@@ -1430,7 +1430,7 @@ class Installer:
             else:
                 # Check if we at least have local images as a fallback
                 app_ok, app_out = self._run_command(f"docker images -q {self.app_image}")
-                db_ok, db_out = self._run_command("docker images -q pgvector/pgvector:pg16")
+                db_ok, db_out = self._run_command("docker images -q pgvector/pgvector:pg16-trixie")
                 
                 if app_ok and app_out.strip() and db_ok and db_out.strip():
                     self._log("Pull failed (offline?), but local images found. Proceeding...", "warning")

@@ -14,7 +14,10 @@
 services:
   # PostgreSQL database with pgvector extension
   db:
-    image: pgvector/pgvector:pg16
+    # Keep the Debian name in this tag. Without it, an update can bring a newer
+    # Debian, whose text sorting rules don't match the existing indexes.
+    # Changing it makes every installation rebuild them (collation_repair.py).
+    image: pgvector/pgvector:pg16-trixie
     container_name: vector_rag_db
     restart: always
     environment:

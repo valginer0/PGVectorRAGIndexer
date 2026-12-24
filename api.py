@@ -44,6 +44,33 @@ from services import (
 )
 
 
+def _check_database_collation():
+    """Rebuild the text indexes if the database's sorting rules changed.
+
+    Only the database that comes with RagVault is repaired. The owner of any
+    other database gets a message instead.
+    """
+    import services
+    from collation_repair import (
+        CollationRepairError, collation_warning, repair_collation_if_needed,
+    )
+
+    db_url = get_config().database.connection_string
+    if os.environ.get("DB_HOST") != "db":
+        message = collation_warning(db_url)
+        if message:
+            logger.warning("[init] %s", message)
+            services.recovery_message = message
+        return
+    try:
+        repair_collation_if_needed(db_url)
+        services.changes_blocked = None
+    except CollationRepairError as e:
+        logger.error("[init] Changes to documents stay blocked: %s", e)
+        services.changes_blocked = f"Changes are blocked for now. {e}"
+        services.recovery_message = services.changes_blocked
+
+
 def _run_startup():
     """Run the heavy startup tasks (migrations, services)."""
     import sys
@@ -51,9 +78,13 @@ def _run_startup():
     try:
         logger.info("[init] Running database migrations...")
         sys.stdout.flush()
+        _check_database_collation()
+
         # Run database migrations before initializing services
         from migrate import run_migrations
-        if not run_migrations():
+        if services.changes_blocked:
+            logger.warning("[init] Migrations skipped until the indexes are rebuilt")
+        elif not run_migrations():
             logger.warning(
                 "Database migration failed — the app may not work correctly. "
                 "Check database connection and logs."
@@ -62,7 +93,7 @@ def _run_startup():
         sys.stdout.flush()
 
         # Auto-recovery: detect empty database with available backups
-        if os.environ.get("DB_HOST") == "db":
+        if os.environ.get("DB_HOST") == "db" and not services.changes_blocked:
             try:
                 from auto_recovery import auto_recover_if_needed
                 from config import get_config
@@ -155,6 +186,11 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("Starting PGVectorRAGIndexer API...")
 
+    if os.environ.get("DB_HOST") == "db":
+        services.changes_blocked = (
+            "RagVault is still checking its database. Please try again in a moment."
+        )
+
     import threading
     def deferred_startup():
         _run_startup()
@@ -218,6 +254,32 @@ app = FastAPI(
     version=__version__,
     lifespan=lifespan
 )
+
+# POST requests that change nothing in the database
+_READ_ONLY_POST_PATHS = {
+    "/search",
+    "/virtual-roots/resolve",
+    "/documents/export",
+    "/license/install",
+    "/license/reload",
+}
+
+
+# Added first, so that the CORS headers below are also set on its answers
+@app.middleware("http")
+async def block_changes_during_repair(request, call_next):
+    """Refuse changes while the database indexes can't be trusted."""
+    import services
+    if services.changes_blocked and request.method not in ("GET", "HEAD", "OPTIONS"):
+        path = request.url.path.rstrip("/").removeprefix("/api/v1")
+        if request.method != "POST" or path not in _READ_ONLY_POST_PATHS:
+            return JSONResponse(
+                status_code=503,
+                content={"detail": services.changes_blocked},
+                headers={"Retry-After": "30"},
+            )
+    return await call_next(request)
+
 
 # Add CORS middleware
 app.add_middleware(

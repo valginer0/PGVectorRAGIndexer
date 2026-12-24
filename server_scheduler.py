@@ -109,6 +109,9 @@ class ServerScheduler:
                 return
 
         while self._running:
+            if services.changes_blocked:
+                await asyncio.sleep(POLL_INTERVAL)
+                continue
             try:
                 if not self._lease_held:
                     self._lease_held = await self._try_acquire_lease()

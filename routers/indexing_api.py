@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, s
 from api_models import IndexRequest, IndexResponse
 from services import get_indexer, encrypted_pdfs_encountered
 from auth import require_api_key, require_permission
-from indexing_worker import run_in_indexing_worker
+from indexing_worker import index_write_lock, run_in_indexing_worker
 from document_processor import (
     UnsupportedFormatError,
     DocumentProcessingError,
@@ -71,10 +71,12 @@ def _assign_owner_if_authenticated(key_record: Optional[dict], document_id: Opti
             resolve_user_id_for_key_record,
             set_document_owner,
         )
-        user_id = resolve_user_id_for_key_record(key_record)
-        if user_id and not (get_document_visibility(document_id) or {}).get("owner_id"):
-            set_document_owner(document_id, user_id)
-            logger.info(f"Assigned owner {user_id} to document {document_id}")
+        # A scheduled scan could otherwise replace the rows during the update.
+        with index_write_lock:
+            user_id = resolve_user_id_for_key_record(key_record)
+            if user_id and not (get_document_visibility(document_id) or {}).get("owner_id"):
+                set_document_owner(document_id, user_id)
+                logger.info(f"Assigned owner {user_id} to document {document_id}")
     except Exception as e:
         logger.warning(f"Could not auto-assign owner for document {document_id}: {e}")
 

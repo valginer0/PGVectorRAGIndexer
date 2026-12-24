@@ -269,6 +269,16 @@ def test_rebuild_waits_for_a_running_write(readiness, monkeypatch):
     assert synced.is_set()
 
 
+def test_index_is_not_used_during_a_rebuild(readiness, monkeypatch):
+    """The counts match here, as they do once all rows are copied."""
+    seen = []
+    _patch_sync(monkeypatch, lambda force: seen.append(readiness.retriever.check_readiness()))
+    readiness.retriever._run_background_sync()
+
+    assert seen == ["MUTATING"]
+    assert readiness.retriever.check_readiness() == "READY"
+
+
 @pytest.mark.parametrize("sync_fails", [False, True])
 def test_rebuild_clears_markers_only_if_it_succeeds(readiness, monkeypatch, sync_fails):
     def sync(force):

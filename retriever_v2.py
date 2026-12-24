@@ -444,8 +444,15 @@ class DocumentRetriever:
             with index_write_lock:
                 adapter = get_lancedb_adapter()
                 leftovers = adapter.interrupted_replacements()
-                sync_postgres_to_lancedb(force=True)
-                adapter.clear_markers(leftovers)
+                # Counts can already match before the rebuild is complete, so no
+                # search may use the index until then.
+                distrust_lancedb_index()
+                begin_lancedb_mutation()
+                try:
+                    sync_postgres_to_lancedb(force=True)
+                    adapter.clear_markers(leftovers)
+                finally:
+                    end_lancedb_mutation()
             _lancedb_failed_sync_signature = None
             _lancedb_sync_failure_message = None
             logger.info("Background self-healing LanceDB sync completed successfully.")

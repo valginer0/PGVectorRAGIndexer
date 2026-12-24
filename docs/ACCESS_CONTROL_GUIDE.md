@@ -62,6 +62,10 @@ Bulk variant: `POST /api/v1/documents/bulk-visibility` with
   the content nor the file as a result. Admins see everything.
 - An API key that is not linked to any user cannot see any private
   documents.
+- Uploading a new version of a document, or re-indexing it, keeps its owner
+  and visibility, also when an admin does it. Up to and including v2.17.2 this
+  reset the document to `shared`: after upgrading, check documents that were
+  replaced after being marked private, and mark them private again if needed.
 
 ## Collections: restrict a role to document sets
 

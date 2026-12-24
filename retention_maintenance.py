@@ -82,6 +82,10 @@ class RetentionMaintenanceRunner:
     async def _loop(self) -> None:
         interval = self.poll_interval_seconds()
         while self._running:
+            import services
+            if services.changes_blocked:
+                await asyncio.sleep(30)
+                continue
             try:
                 result = await self.run_once()
                 if not result.get("ok", False):

@@ -33,6 +33,9 @@ encrypted_pdfs_encountered: List[Dict[str, Any]] = []
 init_complete = False
 init_error = None
 recovery_message: Optional[str] = None
+# While set, the API refuses changes and answers with this text (see
+# collation_repair.py). Searching stays possible.
+changes_blocked: Optional[str] = None
 
 
 def get_indexer() -> "DocumentIndexer":

@@ -37,6 +37,32 @@ without condition 1 is an unauthenticated API on the network.
 
 ## Results
 
+### v2.17.3 — PASSED, 2026-12-24, with one finding outside the application
+
+**Tested on an UPGRADED install, not a fresh one.** Installed from the signed MSI
+of the v2.17.3 release page.
+
+| # | Observed |
+|---|---|
+| 1 | App on `ghcr.io/valginer0/pgvectorragindexer:2.17.3`, healthy, bound to loopback only |
+| 2 | `GET /documents` → **200** with no `X-API-Key` header |
+| 3 | **Not checked.** The desktop app was not used for this check |
+
+| | Before | After upgrade |
+|---|---|---|
+| Documents | 2,401 | **2,401** |
+| Chunks | 131,218 | **131,218** |
+
+Five of six comparison searches returned identical results. In the sixth, results
+with equal scores changed places. Upload, replacement and deletion were tested on a
+separate, empty copy, not on the real library.
+
+**The finding.** The upgrade also pulled a newer database image, which moved from
+Debian 12 to Debian 13 (collation version 2.36 to 2.41). PostgreSQL reported the
+mismatch. After a backup, 62 indexes were rebuilt in 14 seconds, `amcheck` found no
+errors in the 60 indexes it can check, and the counts above were unchanged. This can
+happen with any RagVault version. v2.17.4 does the repair automatically.
+
 ### v2.17.2 — PASSED, 2026-09-10
 
 **Tested on an UPGRADED install, not a fresh one.** Read that caveat with the

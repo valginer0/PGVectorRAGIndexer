@@ -6,6 +6,7 @@ PGVectorRAGIndexer now includes **automatic database backups** that require no s
 
 - **Startup backups**: A pg_dump backup is created every time the Docker containers start (keeps last 3).
 - **Pre-migration backups**: A backup is created before any schema migration runs (keeps last 5).
+- **Pre-reindex backups**: A backup is created before the text indexes are rebuilt (keeps last 2). See [Database sorting version changed](#database-sorting-version-changed).
 - **Auto-recovery**: If the database is empty but backups exist (e.g., after a Docker volume wipe), the system automatically restores from the most recent backup on startup.
 - **Backup location**: `./backups/` in your project directory (host-mounted via Docker volume).
 
@@ -334,6 +335,44 @@ docker logs vector_rag_db
 **Check disk space**:
 ```bash
 df -h
+```
+
+### Database sorting version changed
+
+PostgreSQL sorts text with the rules of its operating system. When the database
+moves to a newer system, indexes built with the old rules can miss records or
+allow duplicates. PostgreSQL then warns that a database "has a collation version
+mismatch". This happened to installations that updated the database image
+`pgvector/pgvector:pg16` after December 8, 2026, when it moved from Debian 12 to
+Debian 13.
+
+**With the database that comes with RagVault**, nothing needs to be done.
+Version 2.17.4 and later notice this when they start, make a backup
+(`backups/pre_reindex_*.sql`) and rebuild the indexes. Changes to documents are
+refused until that is finished. If it fails, they stay refused, searching still
+works, and `docker logs vector_rag_app` shows the reason. After solving it, for
+example by freeing disk space, restart RagVault. If the log mentions duplicate
+keys, records were already duplicated; ask for help before deleting anything.
+
+**With your own PostgreSQL server**, RagVault only shows a message. Stop
+RagVault, back up the database, connect to it as its owner, for example with
+`psql`, and run these two commands in one session, with your database's name:
+
+```sql
+SET max_parallel_maintenance_workers = 0;
+REINDEX DATABASE rag_vector_db;
+```
+
+The first one saves shared memory, which is scarce in a Docker container. The
+second also rebuilds the vector index, which can take a while and need more
+memory with many documents. If it reports duplicate keys, records were already
+duplicated: keep the backup and ask for help before deleting anything.
+
+**Only if `REINDEX` finished without an error**, run this too. It switches off
+the warning, so running it after an error would hide the problem:
+
+```sql
+ALTER DATABASE rag_vector_db REFRESH COLLATION VERSION;
 ```
 
 ### Restore Failed

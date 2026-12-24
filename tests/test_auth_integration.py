@@ -1,7 +1,7 @@
 """
 Integration tests for API key authentication with real PostgreSQL.
 
-Uses testcontainers to spin up a real pgvector/pgvector:pg16 container
+Uses testcontainers to spin up a real pgvector/pgvector:pg16-trixie container
 and verify the full auth lifecycle: migration, key CRUD, and auth flow.
 
 Run with:
@@ -31,7 +31,7 @@ PostgresContainer = testcontainers_postgres.PostgresContainer
 
 logger = logging.getLogger(__name__)
 
-POSTGRES_IMAGE = "pgvector/pgvector:pg16"
+POSTGRES_IMAGE = "pgvector/pgvector:pg16-trixie"
 
 
 @pytest.fixture(scope="module")

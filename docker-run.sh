@@ -105,7 +105,7 @@ echo -e "${GREEN}Creating docker-compose.yml...${NC}"
 cat > docker-compose.yml << 'EOF'
 services:
   db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:pg16-trixie
     container_name: vector_rag_db
     restart: always
     environment:

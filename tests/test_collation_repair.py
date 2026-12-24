@@ -5,9 +5,8 @@ The integration tests use a real PostgreSQL and make it look as if the database
 had been created on an older system, by changing the version it recorded.
 """
 
-import os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import psycopg2
 import pytest
@@ -145,6 +144,20 @@ class TestRepair:
         run(old_db, "DROP TABLE broken")
         assert repair_collation_if_needed(old_db) is True
 
+    def test_trouble_with_maintenance_databases_blocks_nothing(self, old_db, backup):
+        run(old_db, "DROP ROLE IF EXISTS plain", "CREATE ROLE plain LOGIN PASSWORD 'pw'",
+            "ALTER DATABASE rag OWNER TO plain", "ALTER TABLE docs OWNER TO plain")
+        try:
+            assert repair_collation_if_needed(old_db.replace("rag_user:", "plain:")) is True
+            assert outdated(old_db) == ["postgres", "template1"]
+
+            backup.reset_mock()
+            assert repair_collation_if_needed(old_db) is False
+            assert outdated(old_db) == []
+            backup.assert_not_called()
+        finally:
+            run(old_db, "ALTER DATABASE rag OWNER TO rag_user")
+
     def test_other_databases_only_get_a_message(self, old_db, backup):
         assert "must be rebuilt" in collation_warning(old_db)
         assert "rag" in outdated(old_db)
@@ -154,8 +167,8 @@ class TestRepair:
 
 def test_unreachable_database_is_reported(monkeypatch):
     monkeypatch.setattr(collation_repair, "_wait_for_database",
-                        lambda url: (_ for _ in ()).throw(psycopg2.OperationalError("down")))
-    with pytest.raises(CollationRepairError):
+                        lambda url, attempts: (_ for _ in ()).throw(psycopg2.OperationalError("down")))
+    with pytest.raises(CollationRepairError, match="could not be reached"):
         repair_collation_if_needed("postgresql://u:p@localhost:1/x")
 
 
@@ -173,6 +186,13 @@ class TestStartup:
             api._check_database_collation()
         assert "Reason." in services.changes_blocked
         assert services.recovery_message == services.changes_blocked
+
+    def test_an_unexpected_error_does_not_stop_the_start(self, monkeypatch):
+        import api
+        monkeypatch.setenv("DB_HOST", "db")
+        with patch("collation_repair.repair_collation_if_needed", side_effect=ValueError("x")):
+            api._check_database_collation()
+        assert "check failed" in services.changes_blocked
 
     def test_success_allows_changes(self, monkeypatch):
         import api
@@ -243,3 +263,19 @@ def test_the_backup_can_be_used_for_automatic_recovery(tmp_path):
     backup = tmp_path / f"{collation_repair.BACKUP_PREFIX}_20261224_120000.sql"
     backup.write_text("x")
     assert find_latest_backup(tmp_path) == backup
+
+
+@pytest.mark.parametrize("returncode", [0, 1])
+def test_only_a_complete_dump_becomes_a_backup(tmp_path, returncode):
+    from auto_backup import run_pg_dump_backup
+
+    def dump(command, **kwargs):
+        target = Path(command[command.index("-f") + 1])
+        target.write_text("half")
+        assert not list(tmp_path.glob("*.sql")), "unfinished dump looks like a backup"
+        return MagicMock(returncode=returncode, stderr="")
+
+    with patch("auto_backup.subprocess.run", side_effect=dump):
+        result = run_pg_dump_backup("postgresql://localhost/x", tmp_path)
+    assert (result is not None) == (returncode == 0)
+    assert list(tmp_path.iterdir()) == ([result] if result else [])

@@ -351,19 +351,23 @@ Versions after 2.17.3 notice this when they start, make a backup
 (`backups/pre_reindex_*.sql`) and rebuild the indexes. Changes to documents are
 refused until that is finished. If it fails, they stay refused, searching still
 works, and `docker logs vector_rag_app` shows the reason. After solving it, for
-example by freeing disk space, restart RagVault.
+example by freeing disk space, restart RagVault. If the log mentions duplicate
+keys, records were already duplicated; ask for help before deleting anything.
 
 **With your own PostgreSQL server**, RagVault only shows a message. Stop
 RagVault, back up the database, and run this as the database's owner, with your
 database's name:
 
 ```sql
+SET max_parallel_maintenance_workers = 0;
 REINDEX DATABASE rag_vector_db;
 ALTER DATABASE rag_vector_db REFRESH COLLATION VERSION;
 ```
 
-Run the second line only if the first one succeeded, because it also switches
-off the warning.
+Run the last line only if the one before succeeded, because it also switches off
+the warning. With many documents, `REINDEX DATABASE` can take a while. If it
+reports duplicate keys, records were already duplicated: keep the backup and ask
+for help before deleting anything.
 
 ### Restore Failed
 

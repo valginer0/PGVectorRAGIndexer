@@ -356,21 +356,24 @@ keys, records were already duplicated; ask for help before deleting anything.
 
 **With your own PostgreSQL server**, RagVault only shows a message. Stop
 RagVault, back up the database, connect to it as its owner, for example with
-`psql`, and run these three commands in that one session, with your database's
-name:
+`psql`, and run these two commands in one session, with your database's name:
 
 ```sql
 SET max_parallel_maintenance_workers = 0;
 REINDEX DATABASE rag_vector_db;
-ALTER DATABASE rag_vector_db REFRESH COLLATION VERSION;
 ```
 
-Run the last line only if the one before succeeded, because it also switches off
-the warning. The first line saves shared memory, which is scarce in a Docker
-container. `REINDEX DATABASE` also rebuilds the vector index, which can take a
-while and need more memory with many documents. If it
-reports duplicate keys, records were already duplicated: keep the backup and ask
-for help before deleting anything.
+The first one saves shared memory, which is scarce in a Docker container. The
+second also rebuilds the vector index, which can take a while and need more
+memory with many documents. If it reports duplicate keys, records were already
+duplicated: keep the backup and ask for help before deleting anything.
+
+**Only if `REINDEX` finished without an error**, run this too. It switches off
+the warning, so running it after an error would hide the problem:
+
+```sql
+ALTER DATABASE rag_vector_db REFRESH COLLATION VERSION;
+```
 
 ### Restore Failed
 

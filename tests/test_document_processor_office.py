@@ -1,17 +1,53 @@
 import subprocess
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
+import pytest
 from langchain_core.documents import Document
 
+import document_processor
 from document_processor import OfficeDocumentLoader, LoaderError
+
+posix_only = pytest.mark.skipif(document_processor.os.name == "nt", reason="WSL path handling")
+
+
+@posix_only
+def test_windows_converter_gets_windows_paths_from_wsl(monkeypatch, tmp_path):
+    """With Linux paths, the Windows LibreOffice opened an error window."""
+    monkeypatch.setattr(document_processor.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda cmd, **kw: "\\\\wsl.localhost\\Ubuntu" + cmd[-1].replace("/", "\\") + "\n",
+    )
+
+    source, outdir, profile = OfficeDocumentLoader._converter_paths(
+        "/mnt/c/Program Files/LibreOffice/program/soffice.exe",
+        "/tmp/my file.doc",
+        PurePosixPath("/tmp/doc_convert_x"),
+    )
+
+    assert source == r"\\wsl.localhost\Ubuntu\tmp\my file.doc"
+    assert outdir == r"\\wsl.localhost\Ubuntu\tmp\doc_convert_x"
+    assert profile == "file://wsl.localhost/Ubuntu/tmp/doc_convert_x/profile"
+
+
+@posix_only
+def test_linux_converter_keeps_linux_paths(monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("paths must not be translated")
+
+    monkeypatch.setattr(subprocess, "check_output", fail)
+    assert OfficeDocumentLoader._converter_paths(
+        "/usr/bin/soffice", "/tmp/a.doc", PurePosixPath("/tmp/out")
+    ) == ("/tmp/a.doc", "/tmp/out", "file:///tmp/out/profile")
 
 
 def test_convert_doc_to_docx_uses_libreoffice(monkeypatch, tmp_path):
     doc_path = tmp_path / "sample.doc"
     doc_path.write_text("dummy content")
 
-    fake_binary = tmp_path / "soffice.exe"
+    fake_binary = tmp_path / "soffice"
     fake_binary.write_text("")
     monkeypatch.setenv("LIBREOFFICE_PATH", str(fake_binary))
 

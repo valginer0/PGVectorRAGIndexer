@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   document be missing from a search
 - Loading a web page (30 s) and converting an old `.doc` file (3 minutes) now
   have a time limit, so one stuck document can no longer hold up all uploads
+- Old `.doc` files can now be converted when RagVault runs from source in WSL
+  and only the Windows LibreOffice is installed. It was given Linux paths, which
+  it cannot open
 - An index check that overlaps a write no longer mistakes it for damage and
   starts a full index rebuild, and searches keep working during back-to-back
   writes

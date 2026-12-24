@@ -2,11 +2,13 @@ name: Build Base Image
 
 on:
   push:
+    # main only: this overwrites the shared public :base tag, so an unreviewed
+    # branch that touches requirements.txt must not publish it.
+    branches:
+      - main
     paths:
       - 'Dockerfile.base'
       - 'requirements.txt'
-    tags-ignore:
-      - '**'
   workflow_dispatch:
 
 env:

@@ -281,8 +281,8 @@ class DocumentIndexer:
                     get_lancedb_adapter().delete_document(document_id)
                 except Exception as e:
                     logger.error(f"Failed to dual-delete document from LanceDB: {e}", exc_info=True)
-                    from retriever_v2 import invalidate_lancedb_cache
-                    invalidate_lancedb_cache()
+                    from retriever_v2 import distrust_lancedb_index
+                    distrust_lancedb_index()
                     raise
 
             deleted_count = self.repository.delete_document(document_id)

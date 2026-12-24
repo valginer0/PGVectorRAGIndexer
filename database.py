@@ -10,7 +10,7 @@ import json
 import os
 import threading
 from contextlib import contextmanager, asynccontextmanager
-from typing import Optional, List, Dict, Any, Tuple, Union, Sequence
+from typing import Callable, Optional, List, Dict, Any, Tuple, Union, Sequence
 from datetime import datetime, timezone
 
 import psycopg2
@@ -433,34 +433,76 @@ class DocumentRepository:
         Returns:
             Number of chunks inserted
         """
-        import json
-        
-        # Convert metadata dicts to JSON strings for PostgreSQL JSONB
-        chunks_with_json = []
-        for chunk in chunks:
-            doc_id, idx, text, uri, emb, metadata = chunk
-            metadata_json = json.dumps(metadata) if metadata else '{}'
-            chunks_with_json.append((doc_id, idx, text, uri, emb, metadata_json))
-        
-        query = """
+        self.db.execute_many(
+            self._INSERT_CHUNKS_SQL, self._chunk_rows(chunks), page_size=batch_size
+        )
+        logger.info(f"Inserted {len(chunks)} chunks into database")
+        self._analyze_after_insert()
+        return len(chunks)
+
+    def replace_document_chunks(
+        self,
+        document_id: str,
+        chunks: List[Tuple[str, int, str, str, List[float], Optional[Dict[str, Any]]]],
+        batch_size: int = 100,
+        before_commit: Optional[Callable[[], Any]] = None,
+    ) -> int:
+        """
+        Replace all chunks of a document in ONE transaction.
+
+        Other connections see the complete old version until the commit and the
+        complete new version after it. If the process dies or anything fails
+        before the commit, PostgreSQL keeps the old version.
+
+        Args:
+            document_id: Document identifier
+            chunks: New chunks, in the insert_chunks() tuple format
+            batch_size: Batch size for insertion
+            before_commit: Optional callback run after the new chunks are
+                written and just before the commit. If it raises, the
+                replacement is rolled back.
+
+        Returns:
+            Number of chunks inserted
+        """
+        with self.db.get_cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM document_chunks WHERE document_id = %s", (document_id,)
+            )
+            deleted_count = cursor.rowcount
+            execute_values(
+                cursor, self._INSERT_CHUNKS_SQL, self._chunk_rows(chunks), page_size=batch_size
+            )
+            if before_commit is not None:
+                before_commit()
+        logger.info(
+            f"Replaced document {document_id}: {deleted_count} old chunks, {len(chunks)} new chunks"
+        )
+        self._analyze_after_insert()
+        return len(chunks)
+
+    # metadata is passed as a JSON string and cast to JSONB by PostgreSQL
+    _INSERT_CHUNKS_SQL = """
         INSERT INTO document_chunks 
         (document_id, chunk_index, text_content, source_uri, embedding, metadata)
         VALUES %s
         """
-        
-        # Note: metadata is passed as JSON string and will be cast to JSONB by PostgreSQL
-        
-        self.db.execute_many(query, chunks_with_json, page_size=batch_size)
-        logger.info(f"Inserted {len(chunks)} chunks into database")
 
-        # Optional ANALYZE throttled to avoid blocking hot ingestion
+    @staticmethod
+    def _chunk_rows(chunks) -> List[tuple]:
+        """Convert chunk tuples to insertable rows (metadata dict -> JSON string)."""
+        return [
+            (doc_id, idx, text, uri, emb, json.dumps(metadata) if metadata else '{}')
+            for doc_id, idx, text, uri, emb, metadata in chunks
+        ]
+
+    def _analyze_after_insert(self) -> None:
+        """Optional ANALYZE, throttled to avoid blocking hot ingestion."""
         if self._should_run_analyze():
             try:
                 self.db.execute_query("ANALYZE document_chunks")
-            except QueryError as exc:
+            except DatabaseError as exc:
                 logger.warning(f"Failed to analyze document_chunks after insert: {exc}")
-
-        return len(chunks)
     
     def get_document_by_id(
         self,

@@ -51,18 +51,21 @@ def _connect(db_url: str, dbname: str = None):
         conn.close()
 
 
-def _wait_for_database(db_url: str, attempts: int, delay: float = 2.0) -> None:
+def _wait_for_database(db_url: str, seconds: float, delay: float = 2.0) -> None:
     """After a power cut, a database can need minutes to accept connections."""
-    for attempt in range(1, attempts + 1):
+    deadline = time.monotonic() + seconds
+    logged = False
+    while True:
         try:
             with _connect(db_url):
                 return
         except psycopg2.OperationalError as e:
             # Waiting doesn't help against a wrong password.
-            if attempt == attempts or "authentication failed" in str(e):
+            if time.monotonic() >= deadline or "authentication failed" in str(e):
                 raise
-            if attempt == 1:
+            if not logged:
                 logger.info("[collation] Waiting for the database: %s", e)
+                logged = True
             time.sleep(delay)
 
 
@@ -173,7 +176,7 @@ def repair_collation_if_needed(db_url: str) -> bool:
     Raises CollationRepairError if the database still needs one.
     """
     try:
-        _wait_for_database(db_url, attempts=150)
+        _wait_for_database(db_url, seconds=300)
     except psycopg2.Error as e:
         logger.error("[collation] Database not reachable: %s", e)
         raise CollationRepairError(
@@ -196,7 +199,7 @@ def repair_collation_if_needed(db_url: str) -> bool:
 def collation_warning(db_url: str) -> str:
     """For a database RagVault doesn't manage: what to tell its owner, or ''."""
     try:
-        _wait_for_database(db_url, attempts=15)
+        _wait_for_database(db_url, seconds=30)
         with _connect(db_url) as cur:
             if not _needs_repair(cur):
                 return ""

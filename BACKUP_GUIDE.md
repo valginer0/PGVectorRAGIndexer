@@ -347,7 +347,7 @@ mismatch". This happened to installations that updated the database image
 Debian 13.
 
 **With the database that comes with RagVault**, nothing needs to be done.
-Versions after 2.17.3 notice this when they start, make a backup
+Version 2.17.4 and later notice this when they start, make a backup
 (`backups/pre_reindex_*.sql`) and rebuild the indexes. Changes to documents are
 refused until that is finished. If it fails, they stay refused, searching still
 works, and `docker logs vector_rag_app` shows the reason. After solving it, for

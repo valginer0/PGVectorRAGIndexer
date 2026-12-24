@@ -433,7 +433,19 @@ class DocumentRetriever:
         global _lancedb_failed_sync_signature, _lancedb_sync_failure_message
         try:
             from scripts.sync_lancedb import sync_postgres_to_lancedb
-            sync_postgres_to_lancedb(force=True)
+            from indexing_worker import index_write_lock
+            from services import get_lancedb_adapter
+
+            # Writes wait until the rebuild is done. Otherwise it could copy the old
+            # version of a document that is being replaced, and clear that
+            # replacement's marker. While the lock is held, every marker is a
+            # leftover. (The command-line sync can't take this lock, so it leaves
+            # markers alone and the server rebuilds once more.)
+            with index_write_lock:
+                adapter = get_lancedb_adapter()
+                leftovers = adapter.interrupted_replacements()
+                sync_postgres_to_lancedb(force=True)
+                adapter.clear_markers(leftovers)
             _lancedb_failed_sync_signature = None
             _lancedb_sync_failure_message = None
             logger.info("Background self-healing LanceDB sync completed successfully.")

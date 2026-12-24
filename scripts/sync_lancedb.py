@@ -46,8 +46,6 @@ def sync_postgres_to_lancedb(batch_size: int = 200, force: bool = False) -> None
     # Initialize adapter
     logger.info("Initializing LanceDB adapter...")
     adapter = get_lancedb_adapter()
-    # Replacements interrupted before this sync; their documents are re-read below.
-    interrupted = adapter.interrupted_replacements()
     
     if force:
         logger.info("Force flag specified. Resetting LanceDB tables...")
@@ -81,7 +79,6 @@ def sync_postgres_to_lancedb(batch_size: int = 200, force: bool = False) -> None
     if total_docs == 0:
         logger.info("No documents to sync.")
         _assert_count_parity(adapter, expected_docs=0, expected_chunks=0)
-        adapter.clear_markers(interrupted)
         return
 
     # Check if empty at start to choose bulk fast path vs per-doc slow path
@@ -219,7 +216,6 @@ def sync_postgres_to_lancedb(batch_size: int = 200, force: bool = False) -> None
     logger.info("Optimizing LanceDB vector index...")
     adapter.optimize_vector_index()
     _assert_count_parity(adapter, expected_docs=total_docs, expected_chunks=synced_chunks)
-    adapter.clear_markers(interrupted)
     logger.info("✓ Sync completed successfully.")
 
 

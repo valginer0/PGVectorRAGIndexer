@@ -168,7 +168,7 @@ class TestRepair:
 
 def test_unreachable_database_is_reported(monkeypatch):
     monkeypatch.setattr(collation_repair, "_wait_for_database",
-                        lambda url, attempts: (_ for _ in ()).throw(psycopg2.OperationalError("down")))
+                        lambda url, seconds: (_ for _ in ()).throw(psycopg2.OperationalError("down")))
     with pytest.raises(CollationRepairError, match="could not be reached"):
         repair_collation_if_needed("postgresql://u:p@localhost:1/x")
 
@@ -299,3 +299,13 @@ def test_only_a_complete_dump_becomes_a_backup(tmp_path, returncode):
         result = run_pg_dump_backup("postgresql://localhost/x", tmp_path)
     assert (result is not None) == (returncode == 0)
     assert set(tmp_path.iterdir()) == ({result, running} if result else {running})
+
+
+def test_waiting_for_the_database_ends_by_the_clock():
+    clock = iter([0, 12, 24, 36])
+    with patch("collation_repair.psycopg2.connect", side_effect=psycopg2.OperationalError("x")) as connect, \
+         patch("collation_repair.time.monotonic", side_effect=clock), \
+         patch("collation_repair.time.sleep"):
+        with pytest.raises(psycopg2.OperationalError):
+            collation_repair._wait_for_database("postgresql://localhost/x", seconds=30)
+    assert connect.call_count == 3

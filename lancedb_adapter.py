@@ -81,14 +81,17 @@ def find_references(query_text: str) -> Tuple[List[List[str]], bool]:
 def contains_reference(text: str, parts: List[str]) -> bool:
     """Whether the text has the whole reference, with any separators in it.
 
-    RW-2026-0203-4 is another reference than RW-2026-0203. But a date can follow,
-    as in RW-2026-0203-2026-01-05, and so can words.
+    RW-2026-0203-4 and RW-2026-0203_04 are other references than RW-2026-0203.
+    But a date can follow, as in RW-2026-0203-2026-01-05, and so can words and a
+    single digit after an underscore, as in a copy of a file.
     """
     pattern = r"[-_./\s]{0,2}".join(re.escape(part) for part in parts)
     return re.search(
         rf"(?<![a-z0-9]){pattern}(?![a-z0-9])"
         # No further number, unless it starts a date: 2026-01 or 20260105
-        r"(?:(?![-/][0-9]|_[0-9]{3})|(?=[-_/](?:19|20)[0-9]{2}[-_./]?[0-9]{2}))", text.lower()
+        r"(?:(?![-/][0-9]|_[0-9]{2}|\.[0-9]+(?![a-z0-9]))"
+        r"|(?=[-_./](?:19|20)[0-9]{2}[-_./]?[0-9]{2}))",
+        text.lower(),
     ) is not None
 
 

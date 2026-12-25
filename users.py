@@ -101,6 +101,10 @@ def create_user(
     try:
         with _get_db_connection() as conn:
             cursor = conn.cursor()
+            taken = _find_taken_name(cursor, [name for name in (email, scim_user_name) if name])
+            if taken:
+                logger.error("Failed to create user: %s is the name of another user", taken)
+                return None
             cursor.execute(
                 """
                 INSERT INTO users (email, display_name, role, auth_provider, api_key_id, client_id, is_active, scim_user_name)
@@ -151,24 +155,44 @@ def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def get_user_by_scim_name(user_name: str) -> Optional[Dict[str, Any]]:
-    """Get a user by the userName their identity provider uses.
+def get_user_by_login_name(name: str) -> Optional[Dict[str, Any]]:
+    """Get the user whose email address or SCIM userName this is.
 
-    For accounts that have none of their own, that is the email address.
+    Upper and lower case are the same. _find_taken_name() keeps these names
+    unique across all accounts.
     """
     try:
         with _get_db_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT * FROM users WHERE lower(COALESCE(scim_user_name, email)) = lower(%s) "
+                "SELECT * FROM users WHERE lower(scim_user_name) = lower(%s) OR lower(email) = lower(%s) "
                 "ORDER BY scim_user_name IS NULL, created_at LIMIT 1",
-                (user_name,),
+                (name, name),
             )
             row = cursor.fetchone()
             return _row_to_dict(row) if row else None
     except Exception as e:
-        logger.error("Failed to get user by SCIM userName %s: %s", user_name, e)
+        logger.error("Failed to get user by login name %s: %s", name, e)
         return None
+
+
+def _find_taken_name(cursor: Any, names: List[str], user_id: Optional[str] = None) -> Optional[str]:
+    """The first of the names that is the email or SCIM userName of another account.
+
+    A sign-in may give either of them, so one name must never stand for two
+    accounts. The lock lasts until the transaction ends, so that two requests
+    can't take the same name at the same moment.
+    """
+    cursor.execute("SELECT pg_advisory_xact_lock(hashtext('users.login_names'))")
+    for name in names:
+        cursor.execute(
+            "SELECT COUNT(*) FROM users WHERE (lower(email) = lower(%s) OR lower(scim_user_name) = lower(%s)) "
+            "AND id IS DISTINCT FROM %s",
+            (name, name, user_id),
+        )
+        if cursor.fetchone()[0]:
+            return name
+    return None
 
 
 def get_user_by_api_key(api_key_id: int) -> Optional[Dict[str, Any]]:
@@ -226,20 +250,11 @@ def update_user(
 ) -> Optional[Dict[str, Any]]:
     """Update a user's fields. Only non-None values are updated.
 
-    Raises LastAdminError if no active admin would be left.
+    Raises LastAdminError if no active admin would be left, and ValueError if
+    another account has the new email or userName.
     """
     if is_active is not None and not isinstance(is_active, bool):
         raise ValueError("is_active must be true or false")
-    new_user_name = scim_user_name
-    if new_user_name is None and email is not None:
-        # The email is also the userName of an account without one of its own
-        current = get_user(user_id)
-        if current and not current.get("scim_user_name"):
-            new_user_name = email
-    if new_user_name is not None:
-        other = get_user_by_scim_name(new_user_name)
-        if other and other["id"] != user_id:
-            raise ValueError(f"Another user has the userName {new_user_name}")
     sets = []
     params: list = []
     if email is not None:
@@ -272,8 +287,10 @@ def update_user(
             cursor = conn.cursor()
             may_remove_admin = is_active is False or role not in (None, ROLE_ADMIN)
             last_admin = may_remove_admin and _is_only_admin(cursor, user_id)
+            new_names = _changed_names(cursor, user_id, [email, scim_user_name])
+            taken = _find_taken_name(cursor, new_names, user_id) if new_names else None
             row = None
-            if not last_admin:
+            if not last_admin and not taken:
                 cursor.execute(
                     f"UPDATE users SET {', '.join(sets)} WHERE id = %s "
                     "RETURNING id, email, display_name, role, auth_provider, "
@@ -287,7 +304,23 @@ def update_user(
         return None
     if last_admin:
         raise LastAdminError("This is the last active admin. Make another user an admin first.")
+    if taken:
+        raise ValueError(f"{taken} is the name of another user")
     return _row_to_dict(row) if row else None
+
+
+def _changed_names(cursor: Any, user_id: str, names: List[Optional[str]]) -> List[str]:
+    """Those names that the user doesn't have yet.
+
+    Only these are checked. An account that shared a name before the check
+    existed can still be changed, above all deactivated.
+    """
+    names = [name for name in names if name]
+    if not names:
+        return []
+    cursor.execute("SELECT email, scim_user_name FROM users WHERE id = %s", (user_id,))
+    present = {name.lower() for name in cursor.fetchone() or () if name}
+    return [name for name in names if name.lower() not in present]
 
 
 def _is_only_admin(cursor: Any, user_id: str) -> bool:

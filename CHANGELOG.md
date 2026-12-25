@@ -25,7 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Creating users automatically (SCIM) failed** when the request contained
   "active", as those of Okta and Microsoft Entra do. Entra's way of deactivating
   a user, the text "False", left the user active; that works now too. Accounts
-  are also found if their sign-in name differs from their email address, and
+  are also found if their sign-in name differs from their email address,
+  no two accounts can share a sign-in name or address, whatever its case, and
   errors have the format that identity providers expect
 - **The last active admin can't be deactivated or lose the admin role**, also not
   through SCIM. Without an admin, every API key had admin rights

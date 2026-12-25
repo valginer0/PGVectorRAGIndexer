@@ -796,7 +796,7 @@ def update_scim_group(
     external_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Update a SCIM group's mapping."""
-    if role_name:
+    if role_name is not None:
         from role_permissions import is_valid_role
         if not is_valid_role(role_name):
             raise ValueError(f"Role '{role_name}' does not exist")
@@ -939,11 +939,11 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
                     update_kwargs["role_name"] = value
 
     updated = update_scim_group(group_id, **update_kwargs) if update_kwargs else group
-    change_group_roles(group, new_roles)
+    change_group_roles(group, new_roles, group_changed=bool(update_kwargs))
     return updated
 
 
-def change_group_roles(old_group: Dict[str, Any], new_roles: Dict[str, str]) -> None:
+def change_group_roles(old_group: Dict[str, Any], new_roles: Dict[str, str], group_changed: bool) -> None:
     """Change the members' roles after the group itself was changed.
 
     All or none: if it is refused, the group gets its old values back too.
@@ -955,6 +955,8 @@ def change_group_roles(old_group: Dict[str, Any], new_roles: Dict[str, str]) -> 
     try:
         users_mod.change_roles(new_roles)
     except Exception:
+        if not group_changed:
+            raise
         # Not update_scim_group(), which leaves out empty values
         with _get_db_connection() as conn:
             conn.cursor().execute(

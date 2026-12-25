@@ -114,9 +114,9 @@ async def scim_create_user(request: Request):
                 detail=scim_error(400, "userName or emails[0].value is required", "invalidValue"),
             )
 
-        existing = users.get_user_by_email(params["email"])
+        existing = users.get_user_by_login_name(params["email"])
         if not existing and params.get("scim_user_name"):
-            existing = users.get_user_by_scim_name(params["scim_user_name"])
+            existing = users.get_user_by_login_name(params["scim_user_name"])
         if existing:
             raise HTTPException(
                 status_code=409,
@@ -364,7 +364,7 @@ async def scim_replace_group(group_id: str, request: Request):
         new_roles = {om["value"]: SCIM_DEFAULT_ROLE for om in get_group_members(existing["role_name"])}
         new_roles.update(dict.fromkeys(new_member_ids, role_name))
         updated = update_scim_group(group_id, display_name=display_name, role_name=role_name, external_id=external_id)
-        change_group_roles(existing, new_roles)
+        change_group_roles(existing, new_roles, group_changed=True)
 
         from activity_log import log_activity
         log_activity("group.scim_updated", details={"group_id": group_id, "display_name": display_name})

@@ -666,15 +666,51 @@ class TestScimUserLifecycle:
             "userName": "ALEX@scim.test", "emails": [{"value": "other@scim.test"}],
         }).status_code == 400
 
-    def test_a_new_email_must_not_be_the_user_name_of_another_account(self, client):
+    def test_one_name_never_stands_for_two_accounts(self, client, db_manager):
+        """A SAML sign-in gives only a name: it must not open someone else's account."""
         import users
-        client.post("/scim/v2/Users", json={
-            "userName": "taken@scim.test", "emails": [{"value": "mail@scim.test"}],
-        })
-        local = users.create_user(email="local@scim.test")
-        with pytest.raises(ValueError, match="Another user"):
-            users.update_user(local["id"], email="Taken@scim.test")
-        assert users.update_user(local["id"], email="free@scim.test")["email"] == "free@scim.test"
+        from saml_auth import provision_or_get_user
+        alice = client.post("/scim/v2/Users", json={
+            "userName": "alice.upn@scim.test", "emails": [{"value": "alice@scim.test"}],
+        }).json()["id"]
+        bob = client.post("/scim/v2/Users", json={
+            "userName": "bob.upn@scim.test", "emails": [{"value": "bob@scim.test"}],
+        }).json()["id"]
+
+        assert users.create_user(email="Alice.UPN@scim.test") is None
+        assert client.post(
+            "/scim/v2/Users", json={"emails": [{"value": "alice.upn@scim.test"}]}
+        ).status_code == 409
+        for change in ({"email": "alice.upn@scim.test"}, {"scim_user_name": "ALICE@scim.test"}):
+            with pytest.raises(ValueError, match="another user"):
+                users.update_user(bob, **change)
+        assert users.update_user(bob, email="robert@scim.test")["email"] == "robert@scim.test"
+        for name in ("alice@scim.test", "alice.upn@scim.test", "Alice@SCIM.test"):
+            assert provision_or_get_user(name)["id"] == alice
+
+        # A name that was shared before the check existed doesn't block a deactivation.
+        with db_manager.get_cursor() as cursor:
+            cursor.execute("UPDATE users SET email = 'alice.upn@scim.test' WHERE id = %s", (bob,))
+        assert users.update_user(bob, email="alice.upn@scim.test", is_active=False)["is_active"] is False
+
+    def test_an_empty_group_role_is_refused_before_members_change(self, client):
+        import users
+        from scim import create_scim_group, delete_scim_group
+        member = users.create_user(email="member@scim.test", role="admin")["id"]
+        users.create_user(email="other-admin@scim.test", role="admin")
+        group = create_scim_group("scim-test-empty", "admin")
+        role = "urn:ietf:params:scim:schemas:extension:pgvector:2.0:Group:roleName"
+        try:
+            assert client.patch(f"/scim/v2/Groups/{group['id']}", json={
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                "Operations": [
+                    {"op": "remove", "path": "members", "value": [{"value": member}]},
+                    {"op": "replace", "path": role, "value": ""},
+                ],
+            }).status_code == 400
+            assert users.get_user(member)["role"] == "admin"
+        finally:
+            delete_scim_group(group["id"])
 
     def test_a_refused_group_change_leaves_the_group_too(self, client):
         import users

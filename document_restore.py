@@ -162,12 +162,11 @@ def _plan(repository: Any, document: BackupDocument, accounts: _Accounts) -> _Pl
     is_private = visibility == VISIBILITY_PRIVATE and owner_id is not None
     if document.visibility != VISIBILITY_PRIVATE or (is_private and owner_id == document.owner_id):
         return _Plan(True, None, False)
-    if is_private and accounts.fallback_owner:
+    if is_private:
         # It has changed hands. Neither owner may see what the other one wrote,
         # so an admin decides who gets it.
-        return _Plan(True, (accounts.fallback_owner, VISIBILITY_PRIVATE), True)
-    if is_private:
-        return _Plan(True, None, False)
+        access = _backup_access(document._replace(owner_id=None), accounts)
+        return _Plan(True, access, True)
 
     access = _backup_access(document, accounts)
     return _Plan(True, access, access[0] is not None)

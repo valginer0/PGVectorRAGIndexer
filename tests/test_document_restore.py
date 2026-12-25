@@ -257,6 +257,17 @@ def test_a_document_that_changed_hands_goes_to_an_admin(stores):
     assert _access(stores, "doc-1") == [(ADMIN, "private")]
 
 
+def test_a_document_that_changed_hands_needs_an_admin(stores):
+    _add_user(stores, OWNER)
+    _add_user(stores, "restore-second")
+    _set_access(stores, "doc-1", OWNER, "private")
+    backup = _export(stores)
+    _set_access(stores, "doc-1", "restore-second", "private")
+    with pytest.raises(InvalidBackupError, match="no active admin"):
+        _restore(stores, backup)
+    assert _access(stores, "doc-1") == [("restore-second", "private")]
+
+
 def test_a_failed_restore_keeps_the_text_if_the_owner_was_deleted(stores, monkeypatch):
     _add_user(stores, OWNER)
     _add_user(stores, "restore-second")

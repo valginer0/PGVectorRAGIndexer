@@ -46,14 +46,21 @@ _IS_PRIVATE_SQL = "BOOL_OR(visibility = 'private' AND owner_id IS NOT NULL)"
 
 
 def _private_document_ids() -> set:
-    """Ids of private documents (LanceDB doesn't store the visibility)."""
-    with _get_db_connection() as conn:
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT DISTINCT document_id FROM document_chunks "
-            "WHERE visibility = 'private' AND owner_id IS NOT NULL"
-        )
-        return {row[0] for row in cur.fetchall()}
+    """Ids of private documents (LanceDB doesn't store the visibility).
+
+    Only for the marker in the tree, so a failure must not leave the tree empty.
+    """
+    try:
+        with _get_db_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT DISTINCT document_id FROM document_chunks "
+                "WHERE visibility = 'private' AND owner_id IS NOT NULL"
+            )
+            return {row[0] for row in cur.fetchall()}
+    except Exception as e:
+        logger.warning("Could not look up which documents are private: %s", e)
+        return set()
 
 
 def _filter_hidden_docs(

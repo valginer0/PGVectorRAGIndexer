@@ -18,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them, so a private document would have come back visible to everyone. If a
   backup from an earlier version is restored on a server with user accounts,
   its deleted documents become private to the person restoring them. A document
-  that was private in the backup and shared later becomes private again
+  that was private in the backup and shared later becomes private again. Other
+  documents that are still in the library keep their present visibility
 - "Restore from Backup File" always asks for the file. After an export it
   restored that export instead
 - **Creating users automatically (SCIM) failed** when the request contained

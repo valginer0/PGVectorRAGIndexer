@@ -661,6 +661,24 @@ class TestScimUserLifecycle:
         assert client.post("/scim/v2/Users", json={
             "userName": "alex@scim.test", "emails": [{"value": "other@scim.test"}],
         }).status_code == 409
+        second = client.post("/scim/v2/Users", json={"userName": "second@scim.test"}).json()
+        assert client.put(f"/scim/v2/Users/{second['id']}", json={
+            "userName": "ALEX@scim.test", "emails": [{"value": "other@scim.test"}],
+        }).status_code == 400
+
+    def test_a_refused_group_change_leaves_the_group_too(self, client):
+        import users
+        from scim import create_scim_group, delete_scim_group, get_scim_group
+        admin = users.create_user(email="boss@scim.test", role="admin")
+        group = create_scim_group("scim-test-admins", "admin")
+        try:
+            assert client.put(f"/scim/v2/Groups/{group['id']}", json={
+                "displayName": "scim-test-renamed", "members": [],
+            }).status_code == 400
+            assert get_scim_group(group["id"])["display_name"] == "scim-test-admins"
+            assert users.get_user(admin["id"])["role"] == "admin"
+        finally:
+            delete_scim_group(group["id"])
 
 
 def test_the_app_keeps_the_scim_error_format():

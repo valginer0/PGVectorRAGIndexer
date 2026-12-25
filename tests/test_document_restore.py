@@ -44,7 +44,7 @@ def stores(db_manager, tmp_path, monkeypatch):
     yield SimpleNamespace(repo=repo, adapter=adapter, db=db_manager, write=write)
 
     with db_manager.get_cursor() as cursor:
-        cursor.execute("DELETE FROM users WHERE id = ANY(%s)", ([OWNER, ADMIN],))
+        cursor.execute("DELETE FROM users WHERE id = ANY(%s)", ([OWNER, ADMIN, "restore-second"],))
 
 
 def _export(stores, filters=None):
@@ -243,16 +243,37 @@ def test_a_private_backup_is_not_restored_into_a_shared_document(stores):
     assert result["made_private_count"] == 1
 
 
-def test_a_document_given_to_another_user_stays_theirs(stores):
+def test_a_document_that_changed_hands_goes_to_an_admin(stores):
+    """Neither owner may see what the other one wrote."""
+    _add_user(stores, "restore-second")
     _add_user(stores, OWNER)
     _add_user(stores, ADMIN, role="admin")
     _set_access(stores, "doc-1", OWNER, "private")
     backup = _export(stores)
-    _set_access(stores, "doc-1", ADMIN, "private")
+    _set_access(stores, "doc-1", "restore-second", "private")
 
     _restore(stores, backup)
 
     assert _access(stores, "doc-1") == [(ADMIN, "private")]
+
+
+def test_a_failed_restore_keeps_the_text_if_the_owner_was_deleted(stores, monkeypatch):
+    _add_user(stores, OWNER)
+    _add_user(stores, "restore-second")
+    _set_access(stores, "doc-1", OWNER, "private")
+    backup = _export(stores, {"document_id": "doc-1"})
+    stores.write("doc-1", "/docs/one.txt", ["present text"])
+    _set_access(stores, "doc-1", "restore-second", "shared")
+
+    def delete_owner_and_fail(**_kwargs):
+        with stores.db.get_cursor() as cursor:
+            cursor.execute("DELETE FROM users WHERE id = 'restore-second'")
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(stores.adapter, "upsert_document", delete_owner_and_fail)
+    with pytest.raises(RuntimeError):
+        _restore(stores, backup)
+    assert [row["text_content"] for row in _export(stores, {"document_id": "doc-1"})] == ["present text"]
 
 
 def test_documents_are_checked_against_the_database(stores):

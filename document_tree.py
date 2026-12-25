@@ -8,7 +8,7 @@ per folder for the Hierarchical Document Browser.
 
 import logging
 import posixpath
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from path_utils import folder_prefix_like_pattern, normalize_path, NORMALIZED_URI_SQL
 
@@ -63,9 +63,10 @@ def _private_document_ids() -> set:
         return set()
 
 
-# The ids, or a function that looks them up. The function is called after the
-# documents were read, so that one made private meanwhile doesn't get through.
-HiddenIds = Union[None, List[str], Callable[[], List[str]]]
+# The ids, or a function that picks them from the given ids. The function is called
+# after the documents were read, so that one made private or deleted meanwhile
+# doesn't get through.
+HiddenIds = Union[None, List[str], Callable[[Set[str]], Iterable[str]]]
 
 
 def _filter_hidden_docs(
@@ -74,7 +75,7 @@ def _filter_hidden_docs(
 ) -> List[Dict[str, Any]]:
     """Drop LanceDB-sourced docs the caller must not see (private, other owner)."""
     if callable(hidden_document_ids):
-        hidden_document_ids = hidden_document_ids()
+        hidden_document_ids = hidden_document_ids({doc["document_id"] for doc in docs})
     if not hidden_document_ids:
         return docs
     hidden = set(hidden_document_ids)

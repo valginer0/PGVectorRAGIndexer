@@ -88,7 +88,7 @@ def contains_reference(text: str, parts: List[str]) -> bool:
     return re.search(
         rf"(?<![a-z0-9]){pattern}(?![a-z0-9])"
         # No further number, unless it starts a date: 2026-01 or 20260105
-        r"(?:(?![-/][0-9])|(?=[-/](?:19|20)[0-9]{2}[-_./]?[0-9]{2}))", text.lower()
+        r"(?:(?![-/][0-9]|_[0-9]{3})|(?=[-_/](?:19|20)[0-9]{2}[-_./]?[0-9]{2}))", text.lower()
     ) is not None
 
 

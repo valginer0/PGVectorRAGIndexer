@@ -218,7 +218,7 @@ async def test_tree_routes_pass_filters(monkeypatch):
         "document_visibility.visibility_clause_for_key_record", lambda kr: VIS_SENTINEL
     )
     monkeypatch.setattr(
-        "document_visibility.search_exclusions_for_key_record", lambda kr: ["hidden-1"]
+        "document_visibility.visible_document_ids", lambda ids, kr: ids - {"hidden-1"}
     )
 
     captured = {}
@@ -248,12 +248,12 @@ async def test_tree_routes_pass_filters(monkeypatch):
 
     # LanceDB source: hidden-id exclusion list is computed
     await search_api.get_document_tree_stats(source="lancedb", key_record={"id": 1})
-    assert captured["stats"]["hidden_document_ids"]() == ["hidden-1"]
+    assert captured["stats"]["hidden_document_ids"]({"hidden-1", "doc-2"}) == {"hidden-1"}
 
     await search_api.search_document_tree(
         q="x", limit=50, source="lancedb", key_record={"id": 1},
     )
-    assert captured["search"]["hidden_document_ids"]() == ["hidden-1"]
+    assert captured["search"]["hidden_document_ids"]({"hidden-1", "doc-2"}) == {"hidden-1"}
 
 
 # ---------------------------------------------------------------------------

@@ -342,7 +342,7 @@ async def scim_replace_group(group_id: str, request: Request):
     _scim_auth(request)
     from scim import (
         get_scim_group, update_scim_group, group_to_scim, scim_error,
-        _resolve_role_name, get_group_members, SCIM_DEFAULT_ROLE,
+        _resolve_role_name, get_group_members, change_group_roles, SCIM_DEFAULT_ROLE,
     )
     try:
         existing = get_scim_group(group_id)
@@ -361,13 +361,10 @@ async def scim_replace_group(group_id: str, request: Request):
             if uid:
                 new_member_ids.add(uid)
 
-        # First, and all at once, so that a refused change leaves everything as it was
-        import users as users_mod
         new_roles = {om["value"]: SCIM_DEFAULT_ROLE for om in get_group_members(existing["role_name"])}
         new_roles.update(dict.fromkeys(new_member_ids, role_name))
-        users_mod.change_roles(new_roles)
-
         updated = update_scim_group(group_id, display_name=display_name, role_name=role_name, external_id=external_id)
+        change_group_roles(existing, new_roles)
 
         from activity_log import log_activity
         log_activity("group.scim_updated", details={"group_id": group_id, "display_name": display_name})

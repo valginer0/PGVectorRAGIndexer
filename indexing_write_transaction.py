@@ -150,9 +150,19 @@ def _write_indexed_document(
                     if access is None:
                         # Not changed. The owner may have been deleted meanwhile.
                         old_state.pop("access", None)
-                    repository.replace_document_chunks(
-                        document_id, old_chunks_backup, **old_state
-                    )
+                    try:
+                        repository.replace_document_chunks(
+                            document_id, old_chunks_backup, **old_state
+                        )
+                    except Exception:
+                        if "access" not in old_state:
+                            raise
+                        # Its owner may have been deleted meanwhile. The new access
+                        # is at least as strict as the old one.
+                        old_state["access"] = access
+                        repository.replace_document_chunks(
+                            document_id, old_chunks_backup, **old_state
+                        )
                     logger.info(
                         "Restored previous version of document %s (%s chunks) "
                         "after failed replacement",

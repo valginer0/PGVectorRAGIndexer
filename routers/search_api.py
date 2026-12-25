@@ -546,15 +546,13 @@ async def list_encrypted_pdfs(
 
 
 def _tree_read_filters(key_record: Optional[dict], source: str):
-    """Visibility filters for tree reads: SQL clause for Postgres, hidden-id
-    exclusion list for LanceDB (which has no visibility columns)."""
-    from document_visibility import (
-        visibility_clause_for_key_record,
-        search_exclusions_for_key_record,
-    )
+    """Visibility filters for tree reads: SQL clause for Postgres, a check of the
+    listed ids for LanceDB (which has no visibility columns)."""
+    from document_visibility import visibility_clause_for_key_record, visible_document_ids
+
     visibility = visibility_clause_for_key_record(key_record)
     hidden_ids = (
-        (lambda: search_exclusions_for_key_record(key_record)) if source == "lancedb" else None
+        (lambda ids: ids - visible_document_ids(ids, key_record)) if source == "lancedb" else None
     )
     return visibility, hidden_ids
 

@@ -33,6 +33,8 @@ def test_find_references(query, references, only):
     ("/docs/RW-2026-0203-4.docx", False),
     ("/docs/RW-2026-0203-0004.docx", False),
     ("/docs/RW-2026-0203-20260105.docx", True),
+    ("/docs/RW-2026-0203_0004.docx", False),
+    ("/docs/RW-2026-0203_20260105.docx", True),
     ("/docs/RW-2026-0203/17.docx", False),
     ("/docs/RW-2026-0203-2026-01-05.docx", True),
     ("/docs/2026-01-05-RW-2026-0203.docx", True),

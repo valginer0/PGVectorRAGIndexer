@@ -900,8 +900,6 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
     - remove members: revert each user to SCIM_DEFAULT_ROLE
     - replace displayName or extension roleName: update group mapping
     """
-    import users as users_mod
-
     group = get_scim_group(group_id)
     if not group:
         return None
@@ -940,11 +938,26 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
                 if "rolename" in path and isinstance(value, str):
                     update_kwargs["role_name"] = value
 
-    # All at once, so that a refused change leaves every member as they were
-    if new_roles:
-        users_mod.change_roles(new_roles)
-        logger.info("SCIM group %s: changed roles: %s", group_id, new_roles)
-    if update_kwargs:
-        group = update_scim_group(group_id, **update_kwargs)
+    updated = update_scim_group(group_id, **update_kwargs) if update_kwargs else group
+    change_group_roles(group, new_roles)
+    return updated
 
-    return group
+
+def change_group_roles(old_group: Dict[str, Any], new_roles: Dict[str, str]) -> None:
+    """Change the members' roles after the group itself was changed.
+
+    All or none: if it is refused, the group gets its old values back too.
+    """
+    import users as users_mod
+
+    if not new_roles:
+        return
+    try:
+        users_mod.change_roles(new_roles)
+    except Exception:
+        update_scim_group(
+            old_group["id"], display_name=old_group["display_name"],
+            role_name=old_group["role_name"], external_id=old_group.get("external_id"),
+        )
+        raise
+    logger.info("SCIM group %s: changed roles: %s", old_group["id"], new_roles)

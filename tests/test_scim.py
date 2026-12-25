@@ -666,6 +666,16 @@ class TestScimUserLifecycle:
             "userName": "ALEX@scim.test", "emails": [{"value": "other@scim.test"}],
         }).status_code == 400
 
+    def test_a_new_email_must_not_be_the_user_name_of_another_account(self, client):
+        import users
+        client.post("/scim/v2/Users", json={
+            "userName": "taken@scim.test", "emails": [{"value": "mail@scim.test"}],
+        })
+        local = users.create_user(email="local@scim.test")
+        with pytest.raises(ValueError, match="Another user"):
+            users.update_user(local["id"], email="Taken@scim.test")
+        assert users.update_user(local["id"], email="free@scim.test")["email"] == "free@scim.test"
+
     def test_a_refused_group_change_leaves_the_group_too(self, client):
         import users
         from scim import create_scim_group, delete_scim_group, get_scim_group
@@ -673,9 +683,10 @@ class TestScimUserLifecycle:
         group = create_scim_group("scim-test-admins", "admin")
         try:
             assert client.put(f"/scim/v2/Groups/{group['id']}", json={
-                "displayName": "scim-test-renamed", "members": [],
+                "displayName": "scim-test-renamed", "externalId": "new", "members": [],
             }).status_code == 400
-            assert get_scim_group(group["id"])["display_name"] == "scim-test-admins"
+            after = get_scim_group(group["id"])
+            assert (after["display_name"], after["external_id"]) == ("scim-test-admins", None)
             assert users.get_user(admin["id"])["role"] == "admin"
         finally:
             delete_scim_group(group["id"])

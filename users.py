@@ -230,10 +230,16 @@ def update_user(
     """
     if is_active is not None and not isinstance(is_active, bool):
         raise ValueError("is_active must be true or false")
-    if scim_user_name is not None:
-        other = get_user_by_scim_name(scim_user_name)
+    new_user_name = scim_user_name
+    if new_user_name is None and email is not None:
+        # The email is also the userName of an account without one of its own
+        current = get_user(user_id)
+        if current and not current.get("scim_user_name"):
+            new_user_name = email
+    if new_user_name is not None:
+        other = get_user_by_scim_name(new_user_name)
         if other and other["id"] != user_id:
-            raise ValueError(f"Another user has the userName {scim_user_name}")
+            raise ValueError(f"Another user has the userName {new_user_name}")
     sets = []
     params: list = []
     if email is not None:

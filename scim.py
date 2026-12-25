@@ -955,9 +955,14 @@ def change_group_roles(old_group: Dict[str, Any], new_roles: Dict[str, str]) -> 
     try:
         users_mod.change_roles(new_roles)
     except Exception:
-        update_scim_group(
-            old_group["id"], display_name=old_group["display_name"],
-            role_name=old_group["role_name"], external_id=old_group.get("external_id"),
-        )
+        # Not update_scim_group(), which leaves out empty values
+        with _get_db_connection() as conn:
+            conn.cursor().execute(
+                "UPDATE scim_groups SET display_name = %s, role_name = %s, external_id = %s "
+                "WHERE id = %s",
+                (old_group["display_name"], old_group["role_name"],
+                 old_group.get("external_id"), old_group["id"]),
+            )
+            conn.commit()
         raise
     logger.info("SCIM group %s: changed roles: %s", old_group["id"], new_roles)

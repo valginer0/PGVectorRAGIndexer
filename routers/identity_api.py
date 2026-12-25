@@ -332,9 +332,12 @@ async def update_user_endpoint(
     key_record: Optional[dict] = Depends(require_admin),
 ):
     """Update a user (admin only)."""
-    from users import update_user
+    from activity_log import actor_fields, log_activity
+    from users import LastAdminError, update_user
     try:
         body = await request.json()
+        # Before the change: afterwards their own account may be inactive.
+        actor = actor_fields(key_record, {"user_id": user_id, "changed_fields": list(body.keys())})
         user = update_user(
             user_id,
             email=body.get("email"),
@@ -344,14 +347,12 @@ async def update_user_endpoint(
         )
         if not user:
             raise HTTPException(status_code=404, detail="User not found or invalid data")
-        from activity_log import actor_fields, log_activity
-        log_activity(
-            "user.updated",
-            **actor_fields(key_record, {"user_id": user_id, "changed_fields": list(body.keys())}),
-        )
+        log_activity("user.updated", **actor)
         return user
     except HTTPException:
         raise
+    except LastAdminError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to update user: {e}")
         raise HTTPException(
@@ -366,6 +367,7 @@ async def delete_user_endpoint(
     key_record: Optional[dict] = Depends(require_admin),
 ):
     """Delete a user (admin only)."""
+    from activity_log import actor_fields, log_activity
     from users import delete_user, count_admins, get_user, ROLE_ADMIN
     try:
         user = get_user(user_id)
@@ -374,14 +376,14 @@ async def delete_user_endpoint(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cannot delete the last admin user.",
             )
+        # Before the change: they may be deleting their own account.
+        actor = actor_fields(
+            key_record, {"user_id": user_id, "email": user.get("email") if user else None}
+        )
         deleted = delete_user(user_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="User not found")
-        from activity_log import actor_fields, log_activity
-        log_activity(
-            "user.deleted",
-            **actor_fields(key_record, {"user_id": user_id, "email": user.get("email") if user else None}),
-        )
+        log_activity("user.deleted", **actor)
         return {"ok": True, "deleted": user_id}
     except HTTPException:
         raise
@@ -434,6 +436,8 @@ async def change_user_role_endpoint(
         return {"ok": True, "user_id": user_id, "new_role": new_role}
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to change user role: {e}")
         raise HTTPException(

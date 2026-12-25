@@ -8,7 +8,7 @@ per folder for the Hierarchical Document Browser.
 
 import logging
 import posixpath
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from path_utils import folder_prefix_like_pattern, normalize_path, NORMALIZED_URI_SQL
 
@@ -63,11 +63,18 @@ def _private_document_ids() -> set:
         return set()
 
 
+# The ids, or a function that looks them up. The function is called after the
+# documents were read, so that one made private meanwhile doesn't get through.
+HiddenIds = Union[None, List[str], Callable[[], List[str]]]
+
+
 def _filter_hidden_docs(
     docs: List[Dict[str, Any]],
-    hidden_document_ids: Optional[List[str]],
+    hidden_document_ids: HiddenIds,
 ) -> List[Dict[str, Any]]:
     """Drop LanceDB-sourced docs the caller must not see (private, other owner)."""
+    if callable(hidden_document_ids):
+        hidden_document_ids = hidden_document_ids()
     if not hidden_document_ids:
         return docs
     hidden = set(hidden_document_ids)
@@ -80,7 +87,7 @@ def get_tree_children(
     offset: int = 0,
     source: str = "postgres",
     visibility: Optional[Tuple[str, list]] = None,
-    hidden_document_ids: Optional[List[str]] = None,
+    hidden_document_ids: HiddenIds = None,
 ) -> Dict[str, Any]:
     """Get one level of the document tree under parent_path.
 
@@ -275,7 +282,7 @@ def get_tree_children(
 def get_tree_stats(
     source: str = "postgres",
     visibility: Optional[Tuple[str, list]] = None,
-    hidden_document_ids: Optional[List[str]] = None,
+    hidden_document_ids: HiddenIds = None,
 ) -> Dict[str, Any]:
     """Get overall tree statistics.
 
@@ -363,7 +370,7 @@ def search_tree(
     limit: int = 50,
     source: str = "postgres",
     visibility: Optional[Tuple[str, list]] = None,
-    hidden_document_ids: Optional[List[str]] = None,
+    hidden_document_ids: HiddenIds = None,
 ) -> List[Dict[str, Any]]:
     """Search for documents matching a path pattern.
 

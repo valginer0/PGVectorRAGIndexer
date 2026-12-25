@@ -17,26 +17,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Restored documents keep their owner and visibility.** Backups didn't contain
   them, so a private document would have come back visible to everyone. If a
   backup from an earlier version is restored on a server with user accounts,
-  its deleted documents become private to the person restoring them
+  its deleted documents become private to the person restoring them. A document
+  that was private in the backup and shared later becomes private again
 - "Restore from Backup File" always asks for the file. After an export it
   restored that export instead
 - **Creating users automatically (SCIM) failed** when the request contained
   "active", as those of Okta and Microsoft Entra do. Entra's way of deactivating
-  a user, the text "False", left the user active; that works now too
+  a user, the text "False", left the user active; that works now too. Accounts
+  are also found if their sign-in name differs from their email address, and
+  errors have the format that identity providers expect
+- **The last active admin can't be deactivated or lose the admin role**, also not
+  through SCIM. Without an admin, every API key had admin rights
 - **The activity log says who did it.** Changes to a document's visibility or
   owner, to users and to collection access now name the user, and the document's
   path. Only roles that may view the audit log see the path. A user can no
   longer record an activity in someone else's name
 - **The "Min Score" box had no effect** on searches with the LanceDB engine. It
   now hides results with a lower score, and it starts at 0, which shows
-  everything as before. API clients that send `min_score` get fewer results
+  everything as before. API clients that send `min_score` get fewer results.
+  Older desktop apps send 0.3: update them together with the server, or set the
+  box to 0
 - **Searching for a reference number**, such as RW-2026-0203, puts the files with
-  exactly that number in their name or text first
+  exactly that number in their name or text first. They are shown whatever the
+  Min Score is
+- An export holds whole documents, also if the filter matches only a part of them
 - The Documents tab marks private files with a lock in the tree view too
 - Licenses page: the organization's name was blank, and the Remove button had no
   readable text
 - The app calls itself RagVault everywhere, and the "Users & Roles" tab shows
-  its "&". Two commands shown under "CLI Tools" were wrong
+  its "&". Commands shown under "CLI Tools" work as shown
 
 ### Added
 - `ragvault_admin.py`, a new name for `pgvector_admin.py`, which still works

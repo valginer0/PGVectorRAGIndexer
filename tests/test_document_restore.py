@@ -102,7 +102,10 @@ def test_deleted_documents_come_back_in_both_stores(stores):
 
     result = _restore(stores, backup)
 
-    assert result == {"chunks_restored": 3, "document_count": 2, "made_private_count": 0}
+    assert result == {
+        "chunks_restored": 3, "document_count": 2, "made_private_count": 0,
+        "keyword_search_ready": True,
+    }
     assert _counts(stores) == [(2, 3), (2, 3)]
     assert _found_by_words(stores, "beta") == "doc-2"
     assert _export(stores)[0]["embedding"] == backup[0]["embedding"]
@@ -224,6 +227,113 @@ def test_a_backup_from_an_older_version(stores, accounts):
     assert _access(stores, "doc-1") == ([(ADMIN, "private")] if accounts else [(None, "shared")])
     assert _access(stores, "doc-2") == [(None, "shared")]  # was not deleted
     assert result["made_private_count"] == (1 if accounts else 0)
+
+
+def test_a_private_backup_is_not_restored_into_a_shared_document(stores):
+    """For example a report that was cleaned up before it was shared."""
+    _add_user(stores, OWNER)
+    _set_access(stores, "doc-1", OWNER, "private")
+    backup = _export(stores)
+    stores.write("doc-1", "/docs/one.txt", ["cleaned up"])
+    _set_access(stores, "doc-1", OWNER, "shared")
+
+    result = _restore(stores, backup)
+
+    assert _access(stores, "doc-1") == [(OWNER, "private")]
+    assert result["made_private_count"] == 1
+
+
+@pytest.mark.parametrize("older_backup", [True, False])
+def test_nothing_is_restored_if_a_private_document_would_have_no_owner(stores, older_backup):
+    _add_user(stores, OWNER)
+    _set_access(stores, "doc-1", OWNER, "private")
+    backup = _export(stores)
+    for row in backup:
+        if older_backup:
+            del row["owner_id"], row["visibility"]
+        elif row["owner_id"]:
+            row["owner_id"] = "deleted-user"
+    _delete(stores, "doc-1")
+
+    with pytest.raises(InvalidBackupError, match="no active admin"):
+        _restore(stores, backup, key_record={"id": -1})
+    assert _counts(stores) == [(1, 1), (1, 1)]
+
+
+def test_a_failed_account_lookup_stops_the_restore(stores, monkeypatch):
+    backup = _export(stores)
+    _delete(stores, "doc-1")
+
+    def fail():
+        raise RuntimeError("no connection")
+
+    monkeypatch.setattr("database.get_db_manager", fail)
+    with pytest.raises(RuntimeError, match="no connection"):
+        _restore(stores, backup)
+    assert _counts(stores) == [(1, 1), (1, 1)]
+
+
+def test_an_export_always_holds_whole_documents(stores):
+    backup = _export(stores, {"chunk_index": 1})
+    assert [(row["document_id"], row["chunk_index"]) for row in backup] == [("doc-1", 0), ("doc-1", 1)]
+
+
+def test_a_failed_restore_keeps_a_document_in_quarantine(stores, monkeypatch):
+    from quarantine import list_quarantined, quarantine_chunks
+
+    backup = _export(stores, {"document_id": "doc-1"})
+    quarantine_chunks("/docs/one.txt", reason="source_deleted")
+    before = list_quarantined()
+
+    def fail(**_kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(stores.adapter, "upsert_document", fail)
+    with pytest.raises(RuntimeError):
+        _restore(stores, backup)
+    assert before and list_quarantined() == before
+
+
+def test_documents_restored_before_a_failure_are_found_by_their_words(stores, monkeypatch):
+    backup = _export(stores)
+    _delete(stores, "doc-1")
+    _delete(stores, "doc-2")
+    upsert = stores.adapter.upsert_document
+
+    def fail_second(**kwargs):
+        if kwargs["document_id"] == "doc-2":
+            raise RuntimeError("disk full")
+        upsert(**kwargs)
+
+    monkeypatch.setattr(stores.adapter, "upsert_document", fail_second)
+    with pytest.raises(RuntimeError, match="1 of 2"):
+        _restore(stores, backup)
+
+    found = stores.adapter.db.open_table("parent_documents").search("alpha", query_type="fts")
+    assert [row["document_id"] for row in found.to_list()] == ["doc-1"]
+    assert stores.adapter.interrupted_replacements() == []
+
+
+def test_a_failed_keyword_index_is_reported_and_repaired_later(stores, monkeypatch):
+    backup = _export(stores)
+    monkeypatch.setattr(stores.adapter, "rebuild_fts_index", lambda **_kwargs: False)
+
+    assert _restore(stores, backup)["keyword_search_ready"] is False
+    assert stores.adapter.interrupted_replacements()  # makes RagVault rebuild the index
+
+
+@pytest.mark.parametrize("change", [
+    {"chunk_index": "0"}, {"chunk_index": None}, {"chunk_index": True}, {"document_id": ""},
+    {"source_uri": None}, {"text_content": 5}, {"metadata": "[]"}, {"metadata": ["x"]},
+])
+def test_parse_backup_rejects_a_damaged_single_chunk(change):
+    row = {
+        "document_id": "d", "chunk_index": 0, "text_content": "", "source_uri": "x.txt",
+        "embedding": "[0.1,0.2]", "metadata": "{}",
+    }
+    assert parse_backup([row])
+    with pytest.raises(InvalidBackupError):
+        parse_backup([{**row, **change}])
 
 
 @pytest.mark.parametrize("change", [

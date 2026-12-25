@@ -40,8 +40,15 @@ VALID_AUTH_PROVIDERS = {AUTH_PROVIDER_API_KEY, AUTH_PROVIDER_SAML}
 _COLUMNS = (
     "id", "email", "display_name", "role", "auth_provider",
     "api_key_id", "client_id", "created_at", "updated_at",
-    "last_login_at", "is_active",
+    "last_login_at", "is_active", "scim_user_name",
 )
+
+
+class LastAdminError(ValueError):
+    """The change would leave no active admin.
+
+    Without one, every API key gets admin rights, as during the first setup.
+    """
 
 
 def _get_db_connection():
@@ -78,6 +85,7 @@ def create_user(
     api_key_id: Optional[int] = None,
     client_id: Optional[str] = None,
     is_active: bool = True,
+    scim_user_name: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Create a new user.
 
@@ -95,13 +103,13 @@ def create_user(
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO users (email, display_name, role, auth_provider, api_key_id, client_id, is_active)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                INSERT INTO users (email, display_name, role, auth_provider, api_key_id, client_id, is_active, scim_user_name)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, email, display_name, role, auth_provider,
                           api_key_id, client_id, created_at, updated_at,
-                          last_login_at, is_active
+                          last_login_at, is_active, scim_user_name
                 """,
-                (email, display_name, role, auth_provider, api_key_id, client_id, is_active),
+                (email, display_name, role, auth_provider, api_key_id, client_id, is_active, scim_user_name),
             )
             row = cursor.fetchone()
             conn.commit()
@@ -140,6 +148,22 @@ def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
             return _row_to_dict(row) if row else None
     except Exception as e:
         logger.error("Failed to get user by email %s: %s", email, e)
+        return None
+
+
+def get_user_by_scim_name(user_name: str) -> Optional[Dict[str, Any]]:
+    """Get a user by the userName their identity provider uses."""
+    try:
+        with _get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT * FROM users WHERE lower(scim_user_name) = lower(%s)",
+                (user_name,),
+            )
+            row = cursor.fetchone()
+            return _row_to_dict(row) if row else None
+    except Exception as e:
+        logger.error("Failed to get user by SCIM userName %s: %s", user_name, e)
         return None
 
 
@@ -194,8 +218,12 @@ def update_user(
     display_name: Optional[str] = None,
     role: Optional[str] = None,
     is_active: Optional[bool] = None,
+    scim_user_name: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Update a user's fields. Only non-None values are updated."""
+    """Update a user's fields. Only non-None values are updated.
+
+    Raises LastAdminError if no active admin would be left.
+    """
     sets = []
     params: list = []
     if email is not None:
@@ -213,6 +241,9 @@ def update_user(
     if is_active is not None:
         sets.append("is_active = %s")
         params.append(is_active)
+    if scim_user_name is not None:
+        sets.append("scim_user_name = %s")
+        params.append(scim_user_name)
 
     if not sets:
         return get_user(user_id)
@@ -223,18 +254,37 @@ def update_user(
     try:
         with _get_db_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                f"UPDATE users SET {', '.join(sets)} WHERE id = %s "
-                "RETURNING id, email, display_name, role, auth_provider, "
-                "api_key_id, client_id, created_at, updated_at, last_login_at, is_active",
-                params,
-            )
-            row = cursor.fetchone()
-            conn.commit()
-            return _row_to_dict(row) if row else None
+            may_remove_admin = is_active is False or role not in (None, ROLE_ADMIN)
+            last_admin = may_remove_admin and _is_only_admin(cursor, user_id)
+            row = None
+            if not last_admin:
+                cursor.execute(
+                    f"UPDATE users SET {', '.join(sets)} WHERE id = %s "
+                    "RETURNING id, email, display_name, role, auth_provider, "
+                    "api_key_id, client_id, created_at, updated_at, last_login_at, is_active, scim_user_name",
+                    params,
+                )
+                row = cursor.fetchone()
+                conn.commit()
     except Exception as e:
         logger.error("Failed to update user %s: %s", user_id, e)
         return None
+    if last_admin:
+        raise LastAdminError("This is the last active admin. Make another user an admin first.")
+    return _row_to_dict(row) if row else None
+
+
+def _is_only_admin(cursor: Any, user_id: str) -> bool:
+    """Whether this user is the only active admin.
+
+    The rows stay locked until the transaction ends, so that two admins can't
+    be removed at the same moment.
+    """
+    cursor.execute(
+        "SELECT id FROM users WHERE role = %s AND is_active = true ORDER BY id FOR UPDATE",
+        (ROLE_ADMIN,),
+    )
+    return [row[0] for row in cursor.fetchall()] == [user_id]
 
 
 def delete_user(user_id: str) -> bool:

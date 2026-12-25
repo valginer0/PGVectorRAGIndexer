@@ -54,6 +54,8 @@ def auto_semantic_pool(
 _REFERENCE_CANDIDATE = re.compile(r"[A-Za-z0-9]+(?:[-_./][A-Za-z0-9]+)*")
 # Among other words, a reference decides the order only if so few documents have it
 MAX_DOCUMENTS_PER_REFERENCE = 3
+# How many documents to check for a reference in their text
+REFERENCE_TEXT_CANDIDATES = 100
 
 
 def find_references(query_text: str) -> Tuple[List[List[str]], bool]:
@@ -77,9 +79,15 @@ def find_references(query_text: str) -> Tuple[List[List[str]], bool]:
 
 
 def contains_reference(text: str, parts: List[str]) -> bool:
-    """Whether the text has the whole reference, with any separators in it."""
-    pattern = r"[-_./ ]?".join(re.escape(part) for part in parts)
-    return re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", text.lower()) is not None
+    """Whether the text has the whole reference, with any separators in it.
+
+    RW-2026-0203-4 is another reference than RW-2026-0203. But a date can follow,
+    as in RW-2026-0203-2026-01-05, and so can words.
+    """
+    pattern = r"[-_./\s]{0,2}".join(re.escape(part) for part in parts)
+    return re.search(
+        rf"(?<![a-z0-9]){pattern}(?![a-z0-9])(?![-/][0-9]{{1,3}}(?![0-9]))", text.lower()
+    ) is not None
 
 
 def generate_chunk_id(document_id: str, chunk_index: int) -> int:
@@ -453,11 +461,11 @@ class BackendLanceDBAdapter:
             return deleted_count
 
     def _documents_with_references(
-        self, references: List[List[str]], filters: Optional[Dict[str, Any]], limit: int
+        self, references: List[List[str]], filters: Optional[Dict[str, Any]]
     ) -> Dict[str, int]:
         """Documents that have every reference in the path (2) or the text (1).
 
-        Those with a reference in the path come first. ``filters`` apply here as
+        ``filters`` apply here as
         everywhere: they also hide documents the caller may not see.
         """
         parents = self.db.open_table(PARENT_TABLE)
@@ -484,18 +492,21 @@ class BackendLanceDBAdapter:
                 )
                 if base_filter:
                     text_search = text_search.where(base_filter, prefilter=True)
-                rows = text_search.select(["document_id"]).limit(limit).to_arrow().to_pylist()
+                rows = (
+                    text_search.select(["document_id", "aggregated_text"])
+                    .limit(REFERENCE_TEXT_CANDIDATES).to_arrow().to_pylist()
+                )
             except Exception as e:
                 # For example an index without word positions. The ordinary search
                 # must still answer.
                 logger.warning("Could not look up a reference number in the text: %s", e)
                 rows = []
-            found = dict.fromkeys(path_ids + [row["document_id"] for row in rows])
-            matches = set(found) if matches is None else matches & set(found)
-        return {
-            doc_id: 2 if doc_id in in_path else 1
-            for doc_id in sorted(matches or (), key=lambda doc_id: (doc_id not in in_path, doc_id))
-        }
+            found = set(path_ids) | {
+                row["document_id"] for row in rows
+                if contains_reference(row["aggregated_text"], parts)
+            }
+            matches = found if matches is None else matches & found
+        return {doc_id: 2 if doc_id in in_path else 1 for doc_id in matches or ()}
 
     def search_parent_child(
         self,
@@ -507,7 +518,8 @@ class BackendLanceDBAdapter:
         semantic_candidate_pool: Optional[int] = None,
         semantic_pool_floor: int = SEMANTIC_POOL_FLOOR_DEFAULT,
         semantic_pool_cap: int = SEMANTIC_POOL_CAP_DEFAULT,
-        filters: Optional[Dict[str, Any]] = None
+        filters: Optional[Dict[str, Any]] = None,
+        min_score: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         """
         Perform a parent-stratified child chunk vector retrieval with parallel hybrid parent selection.
@@ -518,6 +530,9 @@ class BackendLanceDBAdapter:
            Documents that have the reference number asked for come before all others.
         4. Local vector search per qualified parent, capped to MAX_CHUNKS_PER_PARENT.
         5. Interleave and sort results.
+
+        ``min_score`` leaves out chunks with a lower similarity before the results
+        are cut to ``child_limit``, except in documents with the reference number.
         """
         parents = self.db.open_table(PARENT_TABLE)
         chunks = self.db.open_table(CHUNK_TABLE)
@@ -578,9 +593,7 @@ class BackendLanceDBAdapter:
         reference_matches: Dict[str, int] = {}
         references, only_references = find_references(query_text)
         if references:
-            reference_matches = self._documents_with_references(
-                references, filters, limit=max(parent_limit, MAX_DOCUMENTS_PER_REFERENCE + 1)
-            )
+            reference_matches = self._documents_with_references(references, filters)
             if not only_references and len(reference_matches) > MAX_DOCUMENTS_PER_REFERENCE:
                 reference_matches = {}
 
@@ -602,12 +615,11 @@ class BackendLanceDBAdapter:
             
         # Sort parents by unified RRF score descending
         parent_scores.sort(key=lambda x: -x[1])
-        reference_order = {doc_id: rank for rank, doc_id in enumerate(reference_matches)}
         with_reference = sorted(
-            (p for p in parent_scores if p[0] in reference_order),
-            key=lambda p: reference_order[p[0]],
+            (p for p in parent_scores if p[0] in reference_matches),
+            key=lambda p: (-reference_matches[p[0]], -p[1], p[0]),
         )[:parent_limit]
-        others = [p for p in parent_scores if p[0] not in reference_order]
+        others = [p for p in parent_scores if p[0] not in reference_matches]
         selected_parents = others[:parent_limit - len(with_reference)]
         
         # Apply child_parent_spill_ratio to filter the fused RRF scores
@@ -640,6 +652,13 @@ class BackendLanceDBAdapter:
             per_parent_rows = chunk_search.limit(limit_val).to_arrow().to_pylist()
             stratified_rows.extend(per_parent_rows)
             
+        if min_score is not None:
+            stratified_rows = [
+                row for row in stratified_rows
+                if row["document_id"] in reference_matches
+                or max(0.0, 1.0 - float(row.get("_distance", 1.0))) >= min_score
+            ]
+
         # 5. Sort aggregated chunks: precision-first (first by parent_rank, then by vector distance)
         stratified_rows.sort(
             key=lambda row: (
@@ -795,7 +814,7 @@ class BackendLanceDBAdapter:
 
         return " AND ".join(clauses) if clauses else None
 
-    def rebuild_fts_index(self, parent_only: bool = False) -> None:
+    def rebuild_fts_index(self, parent_only: bool = False) -> bool:
         """
         Rebuild FTS index on parent and optionally chunk tables.
         
@@ -804,13 +823,17 @@ class BackendLanceDBAdapter:
         searchable until rebuild_fts_index() or optimize_vector_index() is run.
         Rebuilding the parent index only is fast and suitable for single document
         or batch indexing freshness.
+
+        Returns False if a rebuild failed. Keyword search then misses new documents.
         """
+        succeeded = True
         with self.write_lock:
             logger.info("Rebuilding FTS index on LanceDB parent table...")
             try:
                 self.db.open_table(PARENT_TABLE).create_fts_index("aggregated_text", replace=True, with_position=True)
             except Exception as e:
                 logger.warning(f"Failed to rebuild FTS index on parent table: {e}")
+                succeeded = False
 
             if not parent_only:
                 logger.info("Rebuilding FTS index on LanceDB chunk table...")
@@ -818,6 +841,8 @@ class BackendLanceDBAdapter:
                     self.db.open_table(CHUNK_TABLE).create_fts_index("text_content", replace=True, with_position=True)
                 except Exception as e:
                     logger.warning(f"Failed to rebuild FTS index on chunk table: {e}")
+                    succeeded = False
+        return succeeded
 
     def optimize_vector_index(self) -> None:
         """

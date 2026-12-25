@@ -538,7 +538,8 @@ class DocumentRetriever:
             semantic_candidate_pool=getattr(self.config.retrieval, "lancedb_semantic_candidate_pool", None),
             semantic_pool_floor=getattr(self.config.retrieval, "lancedb_semantic_pool_floor", 100),
             semantic_pool_cap=getattr(self.config.retrieval, "lancedb_semantic_pool_cap", 1000),
-            filters=filters
+            filters=filters,
+            min_score=min_score,
         )
 
         # 3. Convert to SearchResult objects
@@ -546,9 +547,6 @@ class DocumentRetriever:
         for i, row in enumerate(raw_results, 1):
             relevance_score = max(0.0, min(1.0, 1.0 - row["distance"]))
             reference_match = row.get("reference_match", 0)
-            if min_score is not None and relevance_score < min_score and not reference_match:
-                continue
-
             results.append(SearchResult(
                 chunk_id=row["chunk_id"],
                 document_id=row["document_id"],

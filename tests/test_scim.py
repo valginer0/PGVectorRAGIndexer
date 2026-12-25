@@ -219,7 +219,7 @@ class TestScimFilterParser:
         result = parse_scim_filter('userName eq "alice@example.com"')
         assert result is not None
         sql, params = result
-        assert "email = %s" in sql
+        assert "COALESCE(scim_user_name, email) = %s" in sql
         assert "alice@example.com" in params
 
     def test_display_name_eq(self):
@@ -593,3 +593,65 @@ class TestScimUserLifecycle:
             "/scim/v2/Users", json={"userName": "odd@scim.test", "active": "maybe"}
         )
         assert response.status_code == 400
+
+    def test_user_name_that_differs_from_the_email(self, client):
+        """In Entra, the sign-in name and the mail address can differ."""
+        body = {
+            "userName": "jd@corp.scim.test", "active": True,
+            "emails": [{"value": "jane.doe@scim.test", "type": "work", "primary": True}],
+        }
+        created = client.post("/scim/v2/Users", json=body).json()
+        assert created["userName"] == "jd@corp.scim.test"
+        assert created["emails"][0]["value"] == "jane.doe@scim.test"
+
+        found = client.get("/scim/v2/Users", params={"filter": 'userName eq "jd@corp.scim.test"'})
+        assert [user["id"] for user in found.json()["Resources"]] == [created["id"]]
+        assert client.post(
+            "/scim/v2/Users", json={"userName": "JD@corp.scim.test"}
+        ).status_code == 409
+
+        patched = client.patch(f"/scim/v2/Users/{created['id']}", json={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "Replace", "path": "userName", "value": "jane@corp.scim.test"}],
+        }).json()
+        assert patched["userName"] == "jane@corp.scim.test"
+        assert patched["emails"][0]["value"] == "jane.doe@scim.test"
+
+        from saml_auth import provision_or_get_user
+        assert provision_or_get_user("jane@corp.scim.test")["id"] == created["id"]
+
+    def test_the_last_admin_cannot_be_deactivated(self, client):
+        """Without an active admin, every API key would get admin rights."""
+        ids = [
+            client.post("/scim/v2/Users", json={
+                "userName": f"{name}@scim.test", "active": True,
+                "urn:ietf:params:scim:schemas:extension:pgvector:2.0:User": {"role": "admin"},
+            }).json()["id"]
+            for name in ("one", "two")
+        ]
+        deactivate = {
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [{"op": "Replace", "path": "active", "value": "False"}],
+        }
+        assert client.patch(f"/scim/v2/Users/{ids[0]}", json=deactivate).status_code == 200
+        assert client.patch(f"/scim/v2/Users/{ids[1]}", json=deactivate).status_code == 400
+        assert client.delete(f"/scim/v2/Users/{ids[1]}").status_code == 400
+
+        import users
+        with pytest.raises(users.LastAdminError):
+            users.change_role(ids[1], "user")
+        assert users.count_admins() == 1
+
+
+def test_the_app_keeps_the_scim_error_format():
+    """The error handler of the whole app used to replace it."""
+    import asyncio
+    import json
+    from fastapi import HTTPException
+    from api import http_exception_handler
+    from scim import scim_error
+
+    error = scim_error(409, "User exists", "uniqueness")
+    response = asyncio.run(http_exception_handler(None, HTTPException(409, detail=error)))
+    assert response.media_type == "application/scim+json"
+    assert json.loads(response.body) == error

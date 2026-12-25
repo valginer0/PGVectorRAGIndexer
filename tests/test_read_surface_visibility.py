@@ -248,12 +248,12 @@ async def test_tree_routes_pass_filters(monkeypatch):
 
     # LanceDB source: hidden-id exclusion list is computed
     await search_api.get_document_tree_stats(source="lancedb", key_record={"id": 1})
-    assert captured["stats"]["hidden_document_ids"] == ["hidden-1"]
+    assert captured["stats"]["hidden_document_ids"]() == ["hidden-1"]
 
     await search_api.search_document_tree(
         q="x", limit=50, source="lancedb", key_record={"id": 1},
     )
-    assert captured["search"]["hidden_document_ids"] == ["hidden-1"]
+    assert captured["search"]["hidden_document_ids"]() == ["hidden-1"]
 
 
 # ---------------------------------------------------------------------------

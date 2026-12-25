@@ -526,9 +526,15 @@ class ManageTab(QWidget):
             made_private = response.get("made_private_count", 0)
             if made_private:
                 message += (
-                    f"\n\nThis backup was made by an older version and doesn't say who "
-                    f"could see its documents. {made_private} document(s) are now private. "
-                    f"You can share them again on the Documents tab."
+                    f"\n\n{made_private} document(s) are now private, because they were "
+                    f"private in the backup, or because the backup is from an older version "
+                    f"and doesn't say who could see them. You can share them again on the "
+                    f"Documents tab."
+                )
+            if response.get("keyword_search_ready") is False:
+                message += (
+                    "\n\nThe search index could not be updated completely, so a search may "
+                    "miss them for now. RagVault repairs this by itself."
                 )
             QMessageBox.information(self, "Restore Complete", message)
             return True

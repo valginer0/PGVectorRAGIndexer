@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from fastapi import HTTPException
 
+import document_restore
 from api_models import SearchRequest, BulkDeleteRequest, RestoreRequest
 from routers import search_api
 from scripts import sync_lancedb
@@ -210,15 +211,17 @@ async def test_restore_api_syncs_with_lancedb(monkeypatch):
     monkeypatch.setattr("services.get_lancedb_adapter", lambda: fake_adapter)
 
     class FakeRepo:
-        def document_exists(self, document_id):
-            return False
+        def get_document_state(self, document_id):
+            return None
 
         def insert_chunks(self, chunks, access=None):
             return len(chunks)
 
     monkeypatch.setattr(search_api, "DocumentRepository", lambda _db: FakeRepo())
     monkeypatch.setattr(search_api, "get_db_manager", lambda: None)
-    monkeypatch.setattr("users.list_users", lambda **_kwargs: [])
+    monkeypatch.setattr(
+        "document_restore._load_accounts", lambda _key: document_restore._Accounts(set(), None)
+    )
 
     backup_data = [
         {

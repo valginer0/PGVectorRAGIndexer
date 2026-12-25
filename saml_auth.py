@@ -458,9 +458,10 @@ def provision_or_get_user(email: str, display_name: str = None) -> Optional[dict
     Returns:
         User dict or None on failure.
     """
-    from users import get_user_by_email, create_user, record_login, AUTH_PROVIDER_SAML
+    from users import get_user_by_email, get_user_by_scim_name, create_user, record_login, AUTH_PROVIDER_SAML
 
-    user = get_user_by_email(email)
+    # SAML may name the user by the userName that SCIM created the account with.
+    user = get_user_by_email(email) or get_user_by_scim_name(email)
     if user:
         record_login(user["id"])
         return user

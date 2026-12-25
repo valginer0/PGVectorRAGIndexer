@@ -186,6 +186,20 @@ def _apply_access_filters(key_record: Optional[dict], base_filters: Optional[Dic
     return effective_filters or None
 
 
+def _drop_hidden_results(results: list, key_record: Optional[dict]) -> list:
+    """Check the results of LanceDB again, which doesn't store who may see a document.
+
+    A private document can have been added or restored, or a shared one made
+    private, after the exclusion list was made. PostgreSQL always knows first.
+    """
+    from document_visibility import search_exclusions_for_key_record
+
+    if not results:
+        return results
+    hidden = set(search_exclusions_for_key_record(key_record))
+    return [result for result in results if result.document_id not in hidden]
+
+
 @search_router.post("/search", response_model=SearchResponse, responses={401: {"model": APIErrorResponse}})
 async def search_documents(
     request: SearchRequest,
@@ -307,6 +321,9 @@ async def search_documents(
                 min_score=request.min_score,
                 source=request.source,
             )
+
+        if using_lancedb:
+            results = _drop_hidden_results(results, key_record)
 
         diagnostics = dict(retrieval_diagnostics) if retrieval_diagnostics else None
 
@@ -538,7 +555,9 @@ def _tree_read_filters(key_record: Optional[dict], source: str):
         search_exclusions_for_key_record,
     )
     visibility = visibility_clause_for_key_record(key_record)
-    hidden_ids = search_exclusions_for_key_record(key_record) if source == "lancedb" else None
+    hidden_ids = (
+        (lambda: search_exclusions_for_key_record(key_record)) if source == "lancedb" else None
+    )
     return visibility, hidden_ids
 
 

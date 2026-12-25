@@ -38,8 +38,8 @@ def write_indexed_document(
     time in between: if the process dies there, the marker is still present after
     the restart and the repair sync rebuilds LanceDB from PostgreSQL.
 
-    ``access`` is the (owner_id, visibility) of a new document. An existing one
-    keeps its own.
+    ``access`` is the (owner_id, visibility) to store. Without it, an existing
+    document keeps its own and a new one is shared.
 
     If LanceDB fails after the commit, the old PostgreSQL chunks are restored
     from a backup, and the marker stays so that the index is rebuilt.
@@ -80,16 +80,21 @@ def _write_indexed_document(
 
     postgres_committed = False
     old_chunks_backup: list[Any] = []
+    old_state: dict[str, Any] = {}
     markers: list[Any] = []
     try:
         logger.info("Storing %s chunks in database...", len(chunks))
         if replace_existing:
             logger.info("Replacing existing document: %s", document_id)
             old_chunks_backup = repository.get_document_chunks_for_reinsert(document_id)
+            old_state = repository.get_document_state(document_id) or {}
             if lancedb_enabled:
                 from services import get_lancedb_adapter
                 markers.append(get_lancedb_adapter().mark_replacement_started())
-            repository.replace_document_chunks(document_id, chunks)
+            if access is not None:
+                repository.replace_document_chunks(document_id, chunks, access=access)
+            else:
+                repository.replace_document_chunks(document_id, chunks)
         elif access is not None:
             repository.insert_chunks(chunks, access=access)
         else:
@@ -142,7 +147,9 @@ def _write_indexed_document(
                 if not old_chunks_backup:
                     repository.delete_document(document_id)
                 else:
-                    repository.replace_document_chunks(document_id, old_chunks_backup)
+                    repository.replace_document_chunks(
+                        document_id, old_chunks_backup, **old_state
+                    )
                     logger.info(
                         "Restored previous version of document %s (%s chunks) "
                         "after failed replacement",

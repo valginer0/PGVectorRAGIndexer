@@ -30,6 +30,13 @@ def test_find_references(query, references, only):
     ("/docs/RW-2026-02031.docx", False),
     ("/docs/ARW-2026-0203.docx", False),
     ("/docs/RW-2026-0204.docx", False),
+    ("/docs/RW-2026-0203-4.docx", False),
+    ("/docs/RW-2026-0203/17.docx", False),
+    ("/docs/RW-2026-0203-2026-01-05.docx", True),
+    ("/docs/2026-01-05-RW-2026-0203.docx", True),
+    ("/docs/RW-2026-0203-final.docx", True),
+    ("/docs/RW-2026-0203_2.docx", True),
+    ("see RW-2026-\n0203", True),
 ])
 def test_contains_reference(text, expected):
     assert contains_reference(text, ["rw", "2026", "0203"]) is expected
@@ -108,6 +115,23 @@ def test_a_reference_that_many_documents_have_does_not_decide_the_order(adapter)
     assert _search(adapter, "RW-2026-0203")[0] == "in-name"
 
 
+def test_a_longer_reference_in_the_text_is_not_an_exact_match(adapter):
+    adapter.upsert_document(
+        document_id="longer", source_uri="/docs/a.txt", doc_metadata={},
+        aggregated_text="RW-2026-0203-4", chunks=[(0, "RW-2026-0203-4", _vector(0.95), {})],
+    )
+    adapter.rebuild_fts_index()
+    assert _search(adapter, "RW-2026-0203")[:2] == ["in-name", "in-text"]
+
+
+def test_min_score_is_applied_before_the_results_are_cut(adapter):
+    query = "minutes of what we discussed at length"
+    assert _search(adapter, query, child_limit=1, child_parent_spill_ratio=0.0) == ["in-text"]
+    assert _search(
+        adapter, query, child_limit=1, child_parent_spill_ratio=0.0, min_score=0.85
+    ) == ["near-1"]
+
+
 # ---------------------------------------------------------------------------
 # Through the search endpoint, as the desktop app uses it
 # ---------------------------------------------------------------------------
@@ -140,6 +164,13 @@ def search(adapter, monkeypatch):
 
 async def test_grouping_by_file_keeps_the_exact_reference_first(search):
     assert (await search("RW-2026-0203"))[:2] == ["in-name", "in-text"]
+
+
+async def test_a_document_hidden_during_the_search_is_left_out(search, monkeypatch):
+    monkeypatch.setattr(
+        "document_visibility.search_exclusions_for_key_record", lambda _key: ["near-1"]
+    )
+    assert "near-1" not in await search("letter")
 
 
 async def test_min_score_hides_weaker_results(search):

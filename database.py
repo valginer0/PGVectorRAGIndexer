@@ -451,6 +451,8 @@ class DocumentRepository:
         document_id: str,
         chunks: List[Tuple[str, int, str, str, List[float], Optional[Dict[str, Any]]]],
         batch_size: int = 100,
+        access: Optional[Tuple[Optional[str], str]] = None,
+        quarantine: Optional[Tuple[Any, Optional[str]]] = None,
     ) -> int:
         """
         Replace all chunks of a document in ONE transaction.
@@ -466,6 +468,8 @@ class DocumentRepository:
             document_id: Document identifier
             chunks: New chunks, in the insert_chunks() tuple format
             batch_size: Batch size for insertion
+            access: Optional new (owner_id, visibility)
+            quarantine: Optional (quarantined_at, reason) to put back
 
         Returns:
             Number of chunks inserted
@@ -480,20 +484,54 @@ class DocumentRepository:
                 # Deleted while its new version was being prepared. Storing it now
                 # would bring it back, without its owner and as a shared document.
                 raise QueryError(f"Document {document_id} no longer exists; not replaced")
-            owner_id = next((owner for owner, _ in old_rows if owner), None)
-            is_private = any(visibility == 'private' for _, visibility in old_rows)
-            access = (owner_id, 'private' if is_private else 'shared')
+            if access is None:
+                access = self._combined_access(old_rows)
             execute_values(
                 cursor,
                 self._INSERT_CHUNKS_WITH_ACCESS_SQL,
-                [row + access for row in self._chunk_rows(chunks)],
+                [row + tuple(access) for row in self._chunk_rows(chunks)],
                 page_size=batch_size,
             )
+            if quarantine is not None:
+                cursor.execute(
+                    "UPDATE document_chunks SET quarantined_at = %s, quarantine_reason = %s "
+                    "WHERE document_id = %s",
+                    (*quarantine, document_id),
+                )
         logger.info(
             f"Replaced document {document_id}: {len(old_rows)} old chunks, {len(chunks)} new chunks"
         )
         self._analyze_after_insert()
         return len(chunks)
+
+    @staticmethod
+    def _combined_access(rows) -> Tuple[Optional[str], str]:
+        """One (owner_id, visibility) for the chunks of a document. Private wins."""
+        owner_id = next((owner for owner, _ in rows if owner), None)
+        is_private = any(visibility == 'private' for _, visibility in rows)
+        return owner_id, 'private' if is_private else 'shared'
+
+    def get_document_state(self, document_id: str) -> Optional[Dict[str, Any]]:
+        """What a document has besides its content, to put it back after a failure.
+
+        Returns:
+            Its access (owner_id, visibility) and its quarantine (time, reason)
+            or None, as replace_document_chunks() takes them. None if there is no
+            such document.
+        """
+        with self.db.get_cursor() as cursor:
+            cursor.execute(
+                "SELECT owner_id, visibility, quarantined_at, quarantine_reason "
+                "FROM document_chunks WHERE document_id = %s ORDER BY quarantined_at",
+                (document_id,),
+            )
+            rows = cursor.fetchall()
+        if not rows:
+            return None
+        return {
+            "access": self._combined_access([row[:2] for row in rows]),
+            "quarantine": tuple(rows[0][2:]) if rows[0][2] else None,
+        }
 
     # metadata is passed as a JSON string and cast to JSONB by PostgreSQL
     _INSERT_CHUNKS_SQL = """
@@ -1180,6 +1218,9 @@ class DocumentRepository:
     def export_documents(self, filters: Dict[str, Any]) -> List[Dict[str, Any]]:
         """
         Export documents matching filters as JSON (for backup before delete).
+
+        Always whole documents, also if only some of their chunks match:
+        restoring a part of a document would replace the whole of it.
         
         Args:
             filters: Filter criteria (same format as search_similar)
@@ -1235,7 +1276,7 @@ class DocumentRepository:
             owner_id,
             visibility
         FROM document_chunks
-        {where_sql}
+        WHERE document_id IN (SELECT document_id FROM document_chunks {where_sql})
         ORDER BY document_id, chunk_index
         """
         

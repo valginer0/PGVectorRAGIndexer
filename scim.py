@@ -22,7 +22,7 @@ Configuration via environment variables:
     SCIM_DEFAULT_ROLE   — Default role for provisioned users (default: 'user')
 
 Schema mapping:
-    SCIM userName       → users.email
+    SCIM userName       → users.scim_user_name (and users.email if no emails are sent)
     SCIM displayName    → users.display_name
     SCIM emails[0]      → users.email
     SCIM active         → users.is_active
@@ -91,7 +91,7 @@ def user_to_scim(user: Dict[str, Any], base_url: str = "") -> Dict[str, Any]:
     scim_user: Dict[str, Any] = {
         "schemas": [SCIM_SCHEMA_USER, CUSTOM_SCHEMA_ROLE],
         "id": user["id"],
-        "userName": user.get("email") or "",
+        "userName": user.get("scim_user_name") or user.get("email") or "",
         "displayName": user.get("display_name") or "",
         "active": user.get("is_active", True),
         "emails": [],
@@ -137,8 +137,9 @@ def scim_to_user_params(scim_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     params: Dict[str, Any] = {}
 
-    # userName → email
-    if "userName" in scim_data:
+    # userName, which is also the email unless there is a separate one
+    if scim_data.get("userName"):
+        params["scim_user_name"] = scim_data["userName"]
         params["email"] = scim_data["userName"]
 
     # displayName
@@ -154,7 +155,7 @@ def scim_to_user_params(scim_data: Dict[str, Any]) -> Dict[str, Any]:
             params["email"] = primary["value"]
 
     # active → is_active
-    if "active" in scim_data:
+    if scim_data.get("active") is not None:
         params["is_active"] = _scim_bool(scim_data["active"])
 
     # Custom extension: role
@@ -196,9 +197,12 @@ def scim_error(status: int, detail: str, scim_type: str = "") -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+# Accounts not created through SCIM have no userName of their own
+_USER_NAME_SQL = "COALESCE(scim_user_name, email)"
+
 _USER_ATTR_MAP = {
-    "userName": "email",
-    "username": "email",
+    "userName": _USER_NAME_SQL,
+    "username": _USER_NAME_SQL,
     "displayName": "display_name",
     "displayname": "display_name",
     "emails.value": "email",
@@ -333,7 +337,12 @@ def apply_patch_operations(
             if not path and isinstance(value, dict):
                 # No path: value is a dict of attributes to set
                 mapped = scim_to_user_params(value)
+                if value.get("userName") and not value.get("emails"):
+                    del mapped["email"]
+                    _apply_user_name(value["userName"], current, mapped)
                 update_kwargs.update(mapped)
+            elif path.lower() == "username":
+                _apply_user_name(value, current, update_kwargs)
             elif path:
                 _apply_single_attr(path, value, update_kwargs)
         elif op == "remove":
@@ -346,11 +355,18 @@ def apply_patch_operations(
     return users.update_user(user_id, **update_kwargs)
 
 
+def _apply_user_name(user_name: str, current: Dict[str, Any], kwargs: Dict[str, Any]) -> None:
+    """Change the userName, and the email if both were the same."""
+    kwargs["scim_user_name"] = user_name
+    if (current.get("scim_user_name") or current.get("email")) == current.get("email"):
+        kwargs.setdefault("email", user_name)
+
+
 def _apply_single_attr(path: str, value: Any, kwargs: Dict[str, Any]) -> None:
     """Map a single SCIM path + value to update kwargs."""
     path_lower = path.lower()
 
-    if path_lower in ("username", "emails[type eq \"work\"].value", "emails.value"):
+    if path_lower in ("emails[type eq \"work\"].value", "emails.value"):
         kwargs["email"] = value
     elif path_lower == "displayname":
         kwargs["display_name"] = value

@@ -115,10 +115,12 @@ async def scim_create_user(request: Request):
             )
 
         existing = users.get_user_by_email(params["email"])
+        if not existing and params.get("scim_user_name"):
+            existing = users.get_user_by_scim_name(params["scim_user_name"])
         if existing:
             raise HTTPException(
                 status_code=409,
-                detail=scim_error(409, f"User with email {params['email']} already exists", "uniqueness"),
+                detail=scim_error(409, f"User {params.get('scim_user_name') or params['email']} already exists", "uniqueness"),
             )
 
         params.setdefault("role", SCIM_DEFAULT_ROLE)
@@ -238,6 +240,8 @@ async def scim_delete_user(user_id: str, request: Request):
         return Response(status_code=204)
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=scim_error(400, str(e), "invalidValue"))
     except Exception as e:
         logger.error(f"SCIM delete user failed: {e}")
         raise HTTPException(status_code=500, detail=scim_error(500, str(e)))
@@ -418,6 +422,8 @@ async def scim_patch_group(group_id: str, request: Request):
         return JSONResponse(content=group_to_scim(updated, base_url), media_type="application/scim+json")
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=scim_error(400, str(e), "invalidValue"))
     except Exception as e:
         logger.error(f"SCIM patch group failed: {e}")
         raise HTTPException(status_code=500, detail=scim_error(500, str(e)))

@@ -333,7 +333,7 @@ async def update_user_endpoint(
 ):
     """Update a user (admin only)."""
     from activity_log import actor_fields, log_activity
-    from users import LastAdminError, update_user
+    from users import update_user
     try:
         body = await request.json()
         # Before the change: afterwards their own account may be inactive.
@@ -351,7 +351,7 @@ async def update_user_endpoint(
         return user
     except HTTPException:
         raise
-    except LastAdminError as e:
+    except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to update user: {e}")

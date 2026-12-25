@@ -15,7 +15,7 @@ Visibility rules:
 """
 
 import logging
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, Iterable, List, Dict, Any, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +185,26 @@ def document_visible_for_key_record(document_id: str, key_record: Optional[Dict[
     except Exception as e:
         logger.error("Failed to check document visibility for caller: %s", e)
         raise
+
+
+def visible_document_ids(document_ids: Iterable[str], key_record: Optional[Dict[str, Any]]) -> Set[str]:
+    """Those of the documents that exist and that the caller may see.
+
+    Raises an error if that can't be checked. For callers who see everything
+    (local mode, admins) nothing is checked.
+    """
+    ids = set(document_ids)
+    sql, params = visibility_clause_for_key_record(key_record)
+    if not ids or not sql:
+        return ids
+    with _get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT document_id FROM document_chunks WHERE document_id = ANY(%s) "
+            f"GROUP BY document_id HAVING BOOL_AND({sql})",
+            [list(ids), *params],
+        )
+        return {row[0] for row in cursor.fetchall()}
 
 
 def is_admin_key_record(key_record: Optional[Dict[str, Any]]) -> bool:

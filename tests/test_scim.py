@@ -219,7 +219,7 @@ class TestScimFilterParser:
         result = parse_scim_filter('userName eq "alice@example.com"')
         assert result is not None
         sql, params = result
-        assert "COALESCE(scim_user_name, email) = %s" in sql
+        assert "lower(COALESCE(scim_user_name, email)) = lower(%s)" in sql
         assert "alice@example.com" in params
 
     def test_display_name_eq(self):
@@ -640,7 +640,27 @@ class TestScimUserLifecycle:
         import users
         with pytest.raises(users.LastAdminError):
             users.change_role(ids[1], "user")
+        with pytest.raises(ValueError):
+            users.update_user(ids[1], is_active="false")
         assert users.count_admins() == 1
+
+    def test_a_refused_group_change_changes_nobody(self, client):
+        import users
+        admins = [users.create_user(email=f"{name}@scim.test", role="admin")["id"] for name in "ab"]
+        with pytest.raises(users.LastAdminError):
+            users.change_roles(dict.fromkeys(admins, "user"))
+        assert users.count_admins() == 2
+        users.change_roles({admins[0]: "user", "unknown": "user"})
+        assert users.count_admins() == 1
+
+    def test_an_existing_account_is_found_and_not_created_twice(self, client):
+        import users
+        existing = users.create_user(email="Alex@scim.test")
+        found = client.get("/scim/v2/Users", params={"filter": 'userName eq "alex@scim.test"'})
+        assert [user["id"] for user in found.json()["Resources"]] == [existing["id"]]
+        assert client.post("/scim/v2/Users", json={
+            "userName": "alex@scim.test", "emails": [{"value": "other@scim.test"}],
+        }).status_code == 409
 
 
 def test_the_app_keeps_the_scim_error_format():

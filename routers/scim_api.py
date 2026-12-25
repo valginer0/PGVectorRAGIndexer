@@ -284,7 +284,7 @@ async def scim_create_group(request: Request):
     """Create a group via SCIM provisioning."""
     _scim_auth(request)
     from scim import (
-        create_scim_group, group_to_scim, scim_error,
+        create_scim_group, delete_scim_group, group_to_scim, scim_error,
         _resolve_role_name, CUSTOM_SCHEMA_GROUP_ROLE,
     )
     try:
@@ -302,13 +302,18 @@ async def scim_create_group(request: Request):
         group = create_scim_group(display_name, role_name, external_id)
 
         # Apply initial members if provided
-        members = body.get("members", [])
-        if members:
+        new_roles = {}
+        for member in body.get("members", []):
+            uid = member.get("value") if isinstance(member, dict) else member
+            if uid:
+                new_roles[uid] = role_name
+        if new_roles:
             import users
-            for member in members:
-                uid = member.get("value") if isinstance(member, dict) else member
-                if uid:
-                    users.change_role(uid, role_name)
+            try:
+                users.change_roles(new_roles)
+            except Exception:
+                delete_scim_group(group["id"])
+                raise
 
         from activity_log import log_activity
         log_activity(
@@ -349,8 +354,6 @@ async def scim_replace_group(group_id: str, request: Request):
         role_name = _resolve_role_name(body)
         external_id = body.get("externalId", existing.get("external_id"))
 
-        updated = update_scim_group(group_id, display_name=display_name, role_name=role_name, external_id=external_id)
-
         # Replace membership: new members get the role, old-only members revert
         new_member_ids = set()
         for member in body.get("members", []):
@@ -358,16 +361,13 @@ async def scim_replace_group(group_id: str, request: Request):
             if uid:
                 new_member_ids.add(uid)
 
+        # First, and all at once, so that a refused change leaves everything as it was
         import users as users_mod
-        # Set new members' roles
-        for uid in new_member_ids:
-            users_mod.change_role(uid, role_name)
+        new_roles = {om["value"]: SCIM_DEFAULT_ROLE for om in get_group_members(existing["role_name"])}
+        new_roles.update(dict.fromkeys(new_member_ids, role_name))
+        users_mod.change_roles(new_roles)
 
-        # Revert old members not in new list
-        old_members = get_group_members(existing["role_name"])
-        for om in old_members:
-            if om["value"] not in new_member_ids:
-                users_mod.change_role(om["value"], SCIM_DEFAULT_ROLE)
+        updated = update_scim_group(group_id, display_name=display_name, role_name=role_name, external_id=external_id)
 
         from activity_log import log_activity
         log_activity("group.scim_updated", details={"group_id": group_id, "display_name": display_name})

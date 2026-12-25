@@ -214,7 +214,8 @@ def sync_postgres_to_lancedb(batch_size: int = 200, force: bool = False) -> None
 
     # Optimize vector index at the end
     logger.info("Optimizing LanceDB vector index...")
-    adapter.optimize_vector_index()
+    if adapter.optimize_vector_index() is False:
+        raise RuntimeError("The keyword search index could not be rebuilt")
     _assert_count_parity(adapter, expected_docs=total_docs, expected_chunks=synced_chunks)
     logger.info("✓ Sync completed successfully.")
 

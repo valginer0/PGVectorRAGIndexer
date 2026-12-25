@@ -243,6 +243,28 @@ def test_a_private_backup_is_not_restored_into_a_shared_document(stores):
     assert result["made_private_count"] == 1
 
 
+def test_a_document_given_to_another_user_stays_theirs(stores):
+    _add_user(stores, OWNER)
+    _add_user(stores, ADMIN, role="admin")
+    _set_access(stores, "doc-1", OWNER, "private")
+    backup = _export(stores)
+    _set_access(stores, "doc-1", ADMIN, "private")
+
+    _restore(stores, backup)
+
+    assert _access(stores, "doc-1") == [(ADMIN, "private")]
+
+
+def test_documents_are_checked_against_the_database(stores):
+    from document_visibility import visible_document_ids
+
+    _add_user(stores, OWNER)
+    _set_access(stores, "doc-1", OWNER, "private")
+    ids = ["doc-1", "doc-2", "deleted"]
+    assert visible_document_ids(ids, {"id": -1}) == {"doc-2"}
+    assert visible_document_ids(ids, None) == set(ids)
+
+
 @pytest.mark.parametrize("older_backup", [True, False])
 def test_nothing_is_restored_if_a_private_document_would_have_no_owner(stores, older_backup):
     _add_user(stores, OWNER)

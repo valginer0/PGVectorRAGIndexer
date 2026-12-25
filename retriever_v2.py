@@ -11,7 +11,7 @@ import re
 import sys
 import threading
 import time
-from typing import List, Dict, Any, Optional, Tuple, Mapping
+from typing import Callable, List, Dict, Any, Optional, Tuple, Mapping
 from dataclasses import dataclass, replace
 
 from config import get_config
@@ -1355,7 +1355,8 @@ class DocumentRetriever:
         top_k: Optional[int] = None,
         use_hybrid: bool = False,
         source: str = "lancedb",
-        filters: Optional[Dict[str, Any]] = None
+        filters: Optional[Dict[str, Any]] = None,
+        result_filter: Optional[Callable[[List[SearchResult]], List[SearchResult]]] = None,
     ) -> str:
         """
         Get concatenated context from search results for RAG.
@@ -1368,6 +1369,7 @@ class DocumentRetriever:
             filters: Optional filters, including the access-control keys
                 (excluded_document_ids / allowed_namespaces) the API layer
                 injects for visibility and collection grants
+            result_filter: Optional last check of the results
 
         Returns:
             Concatenated context string
@@ -1376,6 +1378,8 @@ class DocumentRetriever:
             results = self.search_hybrid(query, top_k, filters=filters, source=source)
         else:
             results = self.search(query, top_k, filters=filters, source=source)
+        if result_filter is not None:
+            results = result_filter(results)
 
         if not results:
             return ""

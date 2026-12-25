@@ -215,6 +215,11 @@ _USER_ATTR_MAP = {
 }
 
 
+def _case_insensitive(col: str, operator: str) -> Optional[str]:
+    """The comparison for userName, where upper and lower case are the same."""
+    return f"lower({col}) {operator} lower(%s)" if col == _USER_NAME_SQL else None
+
+
 def parse_scim_filter(
     filter_str: str, attr_map: Optional[Dict[str, str]] = None
 ) -> Optional[Tuple[str, list]]:
@@ -266,10 +271,10 @@ def parse_scim_filter(
                     clauses.append(f"{col} = %s")
                     params.append(value.lower() in ("true", "1", "yes"))
                 else:
-                    clauses.append(f"{col} = %s")
+                    clauses.append(_case_insensitive(col, "=") or f"{col} = %s")
                     params.append(value)
             elif op == "ne":
-                clauses.append(f"{col} != %s")
+                clauses.append(_case_insensitive(col, "!=") or f"{col} != %s")
                 params.append(value)
             elif op == "co":
                 clauses.append(f"{col} ILIKE %s")
@@ -902,6 +907,7 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
         return None
 
     update_kwargs: Dict[str, Any] = {}
+    new_roles: Dict[str, str] = {}
 
     for op_item in operations:
         op = op_item.get("op", "").lower()
@@ -914,8 +920,7 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
             for member in member_list:
                 uid = member.get("value") if isinstance(member, dict) else member
                 if uid:
-                    users_mod.change_role(uid, group["role_name"])
-                    logger.info("SCIM group %s: set user %s role to %s", group_id, uid, group["role_name"])
+                    new_roles[uid] = group["role_name"]
 
         elif op == "remove" and path == "members":
             # Remove members: revert to default role
@@ -923,8 +928,7 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
             for member in member_list:
                 uid = member.get("value") if isinstance(member, dict) else member
                 if uid:
-                    users_mod.change_role(uid, SCIM_DEFAULT_ROLE)
-                    logger.info("SCIM group %s: reverted user %s to %s", group_id, uid, SCIM_DEFAULT_ROLE)
+                    new_roles[uid] = SCIM_DEFAULT_ROLE
 
         elif op in ("add", "replace"):
             # Attribute updates
@@ -936,6 +940,10 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
                 if "rolename" in path and isinstance(value, str):
                     update_kwargs["role_name"] = value
 
+    # All at once, so that a refused change leaves every member as they were
+    if new_roles:
+        users_mod.change_roles(new_roles)
+        logger.info("SCIM group %s: changed roles: %s", group_id, new_roles)
     if update_kwargs:
         group = update_scim_group(group_id, **update_kwargs)
 

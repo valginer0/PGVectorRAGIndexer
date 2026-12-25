@@ -158,13 +158,13 @@ def _plan(repository: Any, document: BackupDocument, accounts: _Accounts) -> _Pl
         access = _backup_access(document, accounts)
         made_private = document.visibility is None and access[1] == VISIBILITY_PRIVATE
         return _Plan(False, access, made_private)
-    if document.visibility != VISIBILITY_PRIVATE:
+    owner_id, visibility = state["access"]
+    is_private = visibility == VISIBILITY_PRIVATE and owner_id is not None
+    if is_private or document.visibility != VISIBILITY_PRIVATE:
         return _Plan(True, None, False)
 
     access = _backup_access(document, accounts)
-    owner_id, visibility = state["access"]
-    was_visible = visibility != VISIBILITY_PRIVATE or owner_id is None
-    return _Plan(True, access, was_visible and access[0] is not None)
+    return _Plan(True, access, access[0] is not None)
 
 
 def restore_backup(
@@ -183,8 +183,8 @@ def restore_backup(
     before.
 
     A document that still exists goes back to the backed-up content, and keeps
-    its present owner and visibility. Only if it was private in the backup, it
-    becomes private to that owner again: the old text may hold what was taken out
+    its present owner and visibility. Only if it is shared now and was private
+    in the backup, it becomes private to that owner again: the old text may hold what was taken out
     before the document was shared.
 
     Raises InvalidBackupError before anything is changed. Any other failure

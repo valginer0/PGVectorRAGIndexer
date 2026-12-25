@@ -86,7 +86,9 @@ def contains_reference(text: str, parts: List[str]) -> bool:
     """
     pattern = r"[-_./\s]{0,2}".join(re.escape(part) for part in parts)
     return re.search(
-        rf"(?<![a-z0-9]){pattern}(?![a-z0-9])(?![-/][0-9]{{1,3}}(?![0-9]))", text.lower()
+        rf"(?<![a-z0-9]){pattern}(?![a-z0-9])"
+        # No further number, unless it starts a date: 2026-01 or 20260105
+        r"(?:(?![-/][0-9])|(?=[-/](?:19|20)[0-9]{2}[-_./]?[0-9]{2}))", text.lower()
     ) is not None
 
 
@@ -844,10 +846,12 @@ class BackendLanceDBAdapter:
                     succeeded = False
         return succeeded
 
-    def optimize_vector_index(self) -> None:
+    def optimize_vector_index(self) -> bool:
         """
         Compact files and optimize tables to reclaim space and improve performance.
         Also explicitly rebuilds the FTS indexes to refresh search freshness.
+
+        Returns False if an FTS index could not be rebuilt.
         """
         with self.write_lock:
             logger.info("Optimizing LanceDB parent table...")
@@ -867,7 +871,7 @@ class BackendLanceDBAdapter:
                 logger.warning(f"Chunk table optimization failed: {e}")
 
         # Explicitly rebuild FTS indexes to restore query freshness
-        self.rebuild_fts_index()
+        return self.rebuild_fts_index()
 
     def get_statistics(self) -> Dict[str, Any]:
         """Get statistics of the LanceDB index."""

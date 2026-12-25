@@ -147,6 +147,9 @@ def _write_indexed_document(
                 if not old_chunks_backup:
                     repository.delete_document(document_id)
                 else:
+                    if access is None:
+                        # Not changed. The owner may have been deleted meanwhile.
+                        old_state.pop("access", None)
                     repository.replace_document_chunks(
                         document_id, old_chunks_backup, **old_state
                     )

@@ -152,12 +152,16 @@ def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
 
 
 def get_user_by_scim_name(user_name: str) -> Optional[Dict[str, Any]]:
-    """Get a user by the userName their identity provider uses."""
+    """Get a user by the userName their identity provider uses.
+
+    For accounts that have none of their own, that is the email address.
+    """
     try:
         with _get_db_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT * FROM users WHERE lower(scim_user_name) = lower(%s)",
+                "SELECT * FROM users WHERE lower(COALESCE(scim_user_name, email)) = lower(%s) "
+                "ORDER BY scim_user_name IS NULL, created_at LIMIT 1",
                 (user_name,),
             )
             row = cursor.fetchone()
@@ -224,6 +228,8 @@ def update_user(
 
     Raises LastAdminError if no active admin would be left.
     """
+    if is_active is not None and not isinstance(is_active, bool):
+        raise ValueError("is_active must be true or false")
     sets = []
     params: list = []
     if email is not None:
@@ -333,6 +339,39 @@ def record_login(user_id: str) -> None:
 def change_role(user_id: str, new_role: str) -> Optional[Dict[str, Any]]:
     """Change a user's role. Returns updated user or None."""
     return update_user(user_id, role=new_role)
+
+
+def change_roles(new_roles: Dict[str, str]) -> None:
+    """Change the roles of several users, or of none if that fails.
+
+    Unknown users are skipped. Raises LastAdminError if no active admin would
+    be left.
+    """
+    unknown = set(new_roles.values()) - set(_get_valid_roles())
+    if unknown:
+        raise ValueError(f"Invalid role: {', '.join(sorted(unknown))}")
+    if not new_roles:
+        return
+    with _get_db_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, role FROM users WHERE is_active = true AND (role = %s OR id = ANY(%s)) "
+            "ORDER BY id FOR UPDATE",
+            (ROLE_ADMIN, list(new_roles)),
+        )
+        active = dict(cursor.fetchall())
+        had_admin = ROLE_ADMIN in active.values()
+        last_admin = had_admin and ROLE_ADMIN not in {
+            new_roles.get(user_id, role) for user_id, role in active.items()
+        }
+        if not last_admin:
+            for user_id, role in sorted(new_roles.items()):
+                cursor.execute(
+                    "UPDATE users SET role = %s, updated_at = now() WHERE id = %s", (role, user_id)
+                )
+            conn.commit()
+    if last_admin:
+        raise LastAdminError("This would leave no active admin. Make another user an admin first.")
 
 
 def count_admins() -> int:

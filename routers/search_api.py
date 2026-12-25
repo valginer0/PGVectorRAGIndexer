@@ -190,14 +190,12 @@ def _drop_hidden_results(results: list, key_record: Optional[dict]) -> list:
     """Check the results of LanceDB again, which doesn't store who may see a document.
 
     A private document can have been added or restored, or a shared one made
-    private, after the exclusion list was made. PostgreSQL always knows first.
+    private or deleted, after the exclusion list was made. PostgreSQL always knows first.
     """
-    from document_visibility import search_exclusions_for_key_record
+    from document_visibility import visible_document_ids
 
-    if not results:
-        return results
-    hidden = set(search_exclusions_for_key_record(key_record))
-    return [result for result in results if result.document_id not in hidden]
+    visible = visible_document_ids({result.document_id for result in results}, key_record)
+    return [result for result in results if result.document_id in visible]
 
 
 @search_router.post("/search", response_model=SearchResponse, responses={401: {"model": APIErrorResponse}})
@@ -740,6 +738,7 @@ async def get_context(
         context = ret.get_context(
             query, top_k=top_k, use_hybrid=use_hybrid, source=source,
             filters=access_filters,
+            result_filter=lambda results: _drop_hidden_results(results, key_record),
         )
         return {"query": query, "context": context, "chunks_used": top_k}
     except LanceDBNotReadyError as e:

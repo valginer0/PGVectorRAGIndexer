@@ -31,6 +31,8 @@ def test_find_references(query, references, only):
     ("/docs/ARW-2026-0203.docx", False),
     ("/docs/RW-2026-0204.docx", False),
     ("/docs/RW-2026-0203-4.docx", False),
+    ("/docs/RW-2026-0203-0004.docx", False),
+    ("/docs/RW-2026-0203-20260105.docx", True),
     ("/docs/RW-2026-0203/17.docx", False),
     ("/docs/RW-2026-0203-2026-01-05.docx", True),
     ("/docs/2026-01-05-RW-2026-0203.docx", True),
@@ -168,7 +170,7 @@ async def test_grouping_by_file_keeps_the_exact_reference_first(search):
 
 async def test_a_document_hidden_during_the_search_is_left_out(search, monkeypatch):
     monkeypatch.setattr(
-        "document_visibility.search_exclusions_for_key_record", lambda _key: ["near-1"]
+        "document_visibility.visible_document_ids", lambda ids, _key: ids - {"near-1"}
     )
     assert "near-1" not in await search("letter")
 

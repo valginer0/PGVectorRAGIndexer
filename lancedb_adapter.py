@@ -9,12 +9,14 @@ import logging
 import math
 import os
 import json
+import re
 import uuid
 import xxhash
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple, Sequence, Iterable
 import pyarrow as pa
 import lancedb
+from lancedb.query import PhraseQuery
 from filelock import FileLock
 
 logger = logging.getLogger(__name__)
@@ -46,6 +48,38 @@ def auto_semantic_pool(
     if chunk_count <= 0:
         return floor
     return max(floor, min(cap, round(math.sqrt(chunk_count))))
+
+
+# A reference number, such as RW-2026-0203, 12/345678 or INV20260203
+_REFERENCE_CANDIDATE = re.compile(r"[A-Za-z0-9]+(?:[-_./][A-Za-z0-9]+)*")
+# Among other words, a reference decides the order only if so few documents have it
+MAX_DOCUMENTS_PER_REFERENCE = 3
+
+
+def find_references(query_text: str) -> Tuple[List[List[str]], bool]:
+    """Find the reference numbers in a query.
+
+    A reference has at least four digits, and also letters or separators, or at
+    least five digits alone. That leaves out years (2026) and names such as EV6
+    or COVID-19.
+
+    Returns:
+        The references, each as its lower-case parts (["rw", "2026", "0203"]),
+        and whether the query holds nothing else.
+    """
+    tokens = _REFERENCE_CANDIDATE.findall(query_text)
+    references = [
+        re.split(r"[-_./]", token.lower())
+        for token in tokens
+        if sum(char.isdigit() for char in token) >= (5 if token.isdigit() else 4)
+    ]
+    return references, bool(references) and len(references) == len(tokens)
+
+
+def contains_reference(text: str, parts: List[str]) -> bool:
+    """Whether the text has the whole reference, with any separators in it."""
+    pattern = r"[-_./ ]?".join(re.escape(part) for part in parts)
+    return re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", text.lower()) is not None
 
 
 def generate_chunk_id(document_id: str, chunk_index: int) -> int:
@@ -418,6 +452,51 @@ class BackendLanceDBAdapter:
             logger.info(f"Bulk deleted {deleted_count} documents matching filters from LanceDB.")
             return deleted_count
 
+    def _documents_with_references(
+        self, references: List[List[str]], filters: Optional[Dict[str, Any]], limit: int
+    ) -> Dict[str, int]:
+        """Documents that have every reference in the path (2) or the text (1).
+
+        Those with a reference in the path come first. ``filters`` apply here as
+        everywhere: they also hide documents the caller may not see.
+        """
+        parents = self.db.open_table(PARENT_TABLE)
+        base_filter = self._build_lancedb_filter_clause(filters) if filters else None
+        in_path: Dict[str, None] = {}
+        matches: Optional[set] = None
+        for parts in references:
+            # Narrowed down in the database, then checked exactly.
+            like = f"lower(source_uri) LIKE '%{'%'.join(parts)}%'"
+            rows = (
+                parents.search()
+                .where(f"{base_filter} AND {like}" if base_filter else like)
+                .select(["document_id", "source_uri"])
+                .to_arrow().to_pylist()
+            )
+            path_ids = [
+                row["document_id"] for row in rows if contains_reference(row["source_uri"], parts)
+            ]
+            in_path.update(dict.fromkeys(path_ids))
+
+            try:
+                text_search = parents.search(
+                    PhraseQuery(" ".join(parts), "aggregated_text"), query_type="fts"
+                )
+                if base_filter:
+                    text_search = text_search.where(base_filter, prefilter=True)
+                rows = text_search.select(["document_id"]).limit(limit).to_arrow().to_pylist()
+            except Exception as e:
+                # For example an index without word positions. The ordinary search
+                # must still answer.
+                logger.warning("Could not look up a reference number in the text: %s", e)
+                rows = []
+            found = dict.fromkeys(path_ids + [row["document_id"] for row in rows])
+            matches = set(found) if matches is None else matches & set(found)
+        return {
+            doc_id: 2 if doc_id in in_path else 1
+            for doc_id in sorted(matches or (), key=lambda doc_id: (doc_id not in in_path, doc_id))
+        }
+
     def search_parent_child(
         self,
         query_text: str,
@@ -436,6 +515,7 @@ class BackendLanceDBAdapter:
         1. FTS search on parent aggregated text (lexical path).
         2. Global vector search on chunk embeddings to select candidate parent documents (semantic path).
         3. Fuse lexical and semantic parent candidates using Reciprocal Rank Fusion (RRF).
+           Documents that have the reference number asked for come before all others.
         4. Local vector search per qualified parent, capped to MAX_CHUNKS_PER_PARENT.
         5. Interleave and sort results.
         """
@@ -492,7 +572,21 @@ class BackendLanceDBAdapter:
                 vector_rank_counter += 1
                 
         # 3. Hybrid Fusion: Merge FTS and Vector parent candidate lists using RRF
-        all_parent_ids = set(fts_parent_ranks.keys()) | set(vector_parent_ranks.keys())
+        # A reference number is split into words by the lexical path and means
+        # nothing to the semantic path, so documents that have all of it are looked
+        # up separately and placed first.
+        reference_matches: Dict[str, int] = {}
+        references, only_references = find_references(query_text)
+        if references:
+            reference_matches = self._documents_with_references(
+                references, filters, limit=max(parent_limit, MAX_DOCUMENTS_PER_REFERENCE + 1)
+            )
+            if not only_references and len(reference_matches) > MAX_DOCUMENTS_PER_REFERENCE:
+                reference_matches = {}
+
+        all_parent_ids = (
+            set(fts_parent_ranks.keys()) | set(vector_parent_ranks.keys()) | set(reference_matches)
+        )
         if not all_parent_ids:
             return []
             
@@ -508,11 +602,17 @@ class BackendLanceDBAdapter:
             
         # Sort parents by unified RRF score descending
         parent_scores.sort(key=lambda x: -x[1])
-        selected_parents = parent_scores[:parent_limit]
+        reference_order = {doc_id: rank for rank, doc_id in enumerate(reference_matches)}
+        with_reference = sorted(
+            (p for p in parent_scores if p[0] in reference_order),
+            key=lambda p: reference_order[p[0]],
+        )[:parent_limit]
+        others = [p for p in parent_scores if p[0] not in reference_order]
+        selected_parents = others[:parent_limit - len(with_reference)]
         
         # Apply child_parent_spill_ratio to filter the fused RRF scores
-        top_rrf = selected_parents[0][1]
-        allowed_parents = [
+        top_rrf = selected_parents[0][1] if selected_parents else 0.0
+        allowed_parents = with_reference + [
             p for p in selected_parents
             if p[1] >= top_rrf * child_parent_spill_ratio
         ]
@@ -568,7 +668,8 @@ class BackendLanceDBAdapter:
                 "source_uri": str(row["source_uri"]),
                 "distance": float(row.get("_distance", 1.0)),
                 "metadata": metadata,
-                "parent_rank": parent_ranks.get(row["document_id"])
+                "parent_rank": parent_ranks.get(row["document_id"]),
+                "reference_match": reference_matches.get(row["document_id"], 0),
             })
             
         return formatted_results

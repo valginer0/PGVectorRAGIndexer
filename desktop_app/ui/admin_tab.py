@@ -194,10 +194,10 @@ class _OverviewPanel(QWidget):
         cli_title.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 13px; font-weight: bold; border: none;")
         cli_layout.addWidget(cli_title)
         cli_hints = [
-            ("API key management", "python pgvector_admin.py create-key | list-keys | revoke-key | rotate-key"),
+            ("API key management", "python ragvault_admin.py create-key | list-keys | revoke-key | rotate-key"),
             ("Bulk reindex", "python scripts/reindex_all.py [--dry-run] [--batch-size N]"),
-            ("Index documents", "python indexer_v2.py --path <file-or-dir>"),
-            ("Search from terminal", "python retriever_v2.py --query 'your query'"),
+            ("Index documents", "python indexer_v2.py index <file>"),
+            ("Search from terminal", "python retriever_v2.py 'your query'"),
         ]
         for label, cmd in cli_hints:
             row = QHBoxLayout()
@@ -943,7 +943,7 @@ class _ActivityPanel(QWidget):
         # Table
         self._table = QTableWidget()
         self._table.setColumnCount(5)
-        self._table.setHorizontalHeaderLabels(["Timestamp", "Action", "Client ID", "User ID", "Details"])
+        self._table.setHorizontalHeaderLabels(["Timestamp", "Action", "Client ID", "User", "Details"])
         self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
@@ -1016,12 +1016,21 @@ class _ActivityPanel(QWidget):
                 self._table.setItem(row, 0, QTableWidgetItem(_format_timestamp(e.get("ts"))))
                 self._table.setItem(row, 1, QTableWidgetItem(e.get("action", "—")))
                 self._table.setItem(row, 2, QTableWidgetItem(e.get("client_id") or "—"))
-                self._table.setItem(row, 3, QTableWidgetItem(e.get("user_id") or "—"))
-                details = e.get("details")
-                detail_str = str(details) if details else "—"
+                details = e.get("details") or {}
+                user_id = e.get("user_id")
+                by = details.get("by") if isinstance(details, dict) else None
+                user_item = QTableWidgetItem(by or user_id or "—")
+                user_item.setToolTip(user_id or "")
+                self._table.setItem(row, 3, user_item)
+                if isinstance(details, dict):
+                    details = {k: v for k, v in details.items() if k != "by" and v is not None}
+                full_details = str(details) if details else "—"
+                detail_str = full_details
                 if len(detail_str) > 100:
                     detail_str = detail_str[:100] + "..."
-                self._table.setItem(row, 4, QTableWidgetItem(detail_str))
+                detail_item = QTableWidgetItem(detail_str)
+                detail_item.setToolTip(full_details)
+                self._table.setItem(row, 4, detail_item)
             self._load_more_btn.setVisible(len(entries) == 100)
         except APIConnectionError:
             if not append:
@@ -1724,7 +1733,7 @@ class _LicensesPanel(QWidget):
             keys = data.get("keys", [])
             self._table.setRowCount(len(keys))
             for i, k in enumerate(keys):
-                self._table.setItem(i, 0, QTableWidgetItem(k.get("org_name", "—")))
+                self._table.setItem(i, 0, QTableWidgetItem(k.get("org_name") or "—"))
                 self._table.setItem(i, 1, QTableWidgetItem(k.get("edition", "—").title()))
                 self._table.setItem(i, 2, QTableWidgetItem(str(k.get("seats", 0))))
                 
@@ -1748,8 +1757,17 @@ class _LicensesPanel(QWidget):
                 self._table.setItem(i, 5, QTableWidgetItem(kid))
                 
                 remove_btn = QPushButton("Remove")
+                # The app's button padding is taller than a table row and hid the text.
+                remove_btn.setStyleSheet("padding: 2px 10px;")
                 remove_btn.clicked.connect(lambda checked=False, k_id=kid: self._on_remove_key(k_id))
                 self._table.setCellWidget(i, 6, remove_btn)
+            # Automatic sizes leave out the buttons in the cells.
+            if keys:
+                hint = self._table.cellWidget(0, 6).sizeHint()
+                self._table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Fixed)
+                self._table.setColumnWidth(6, hint.width() + 12)
+                self._table.verticalHeader().setMinimumSectionSize(hint.height() + 4)
+                self._table.resizeRowsToContents()
 
         except APIConnectionError:
             self._show_message("Server unreachable.", "error", retry=self.refresh)
@@ -2131,7 +2149,7 @@ class OrganizationTab(QWidget):
             self._sub_tabs.removeTab(1)
 
         if self._caps.is_available("users") or self._caps.is_available("roles"):
-            self._sub_tabs.addTab(self._users_roles, "Users & Roles")
+            self._sub_tabs.addTab(self._users_roles, "Users && Roles")  # "&&" shows as "&"
         if self._caps.is_available("permissions"):
             self._sub_tabs.addTab(self._permissions, "Permissions")
         if self._caps.is_available("keys"):

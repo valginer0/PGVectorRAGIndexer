@@ -524,3 +524,72 @@ class TestScimEditionGate:
 
     def test_team_edition_is_allowed(self):
         assert self._auth_status(is_team=True) is None
+
+
+# ---------------------------------------------------------------------------
+# Creating and deactivating users with a real database
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.database
+class TestScimUserLifecycle:
+    """2.17.4 answered HTTP 500 when "active" was sent, as Okta and Entra do."""
+
+    @pytest.fixture
+    def client(self, db_manager, monkeypatch):
+        from types import SimpleNamespace
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from routers.scim_api import scim_router
+
+        monkeypatch.setattr("scim.SCIM_ENABLED", True)
+        monkeypatch.setattr("scim.SCIM_BEARER_TOKEN", "test-token")
+        monkeypatch.setattr("license.get_current_license", lambda: SimpleNamespace(is_team=True))
+        app = FastAPI()
+        app.include_router(scim_router, prefix="/scim/v2")
+        yield TestClient(app, headers={"Authorization": "Bearer test-token"})
+        with db_manager.get_cursor() as cursor:
+            cursor.execute("DELETE FROM users WHERE email LIKE %s", ("%@scim.test",))
+
+    @pytest.mark.parametrize("sent, stored", [
+        (True, True), (False, False), ("True", True), ("False", False), (None, True),
+    ])
+    def test_create(self, client, sent, stored):
+        body = {
+            "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+            "userName": "new@scim.test",
+            "name": {"givenName": "New", "familyName": "Person"},
+            "emails": [{"primary": True, "value": "new@scim.test", "type": "work"}],
+        }
+        if sent is not None:
+            body["active"] = sent
+        response = client.post("/scim/v2/Users", json=body)
+        assert response.status_code == 201, response.text
+        assert response.json()["active"] is stored
+        user = client.get(f"/scim/v2/Users/{response.json()['id']}").json()
+        assert user["active"] is stored and user["userName"] == "new@scim.test"
+
+    def _patch(self, client, user_id, operation):
+        return client.patch(f"/scim/v2/Users/{user_id}", json={
+            "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+            "Operations": [operation],
+        })
+
+    @pytest.mark.parametrize("operation", [
+        {"op": "Replace", "path": "active", "value": "False"},
+        {"op": "replace", "value": {"active": False}},
+    ])
+    def test_deactivate(self, client, operation):
+        """Entra sends "False" as a string, which used to keep the user active."""
+        user_id = client.post(
+            "/scim/v2/Users", json={"userName": "leaver@scim.test", "active": True}
+        ).json()["id"]
+        response = self._patch(client, user_id, operation)
+        assert response.status_code == 200, response.text
+        assert client.get(f"/scim/v2/Users/{user_id}").json()["active"] is False
+
+    def test_a_value_that_is_not_a_boolean_is_refused(self, client):
+        response = client.post(
+            "/scim/v2/Users", json={"userName": "odd@scim.test", "active": "maybe"}
+        )
+        assert response.status_code == 400

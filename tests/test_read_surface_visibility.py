@@ -448,7 +448,7 @@ async def test_quarantine_routes_pass_visibility(monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.database
-def test_postgres_read_surfaces_filter_hidden_documents(db_manager):
+def test_postgres_read_surfaces_filter_hidden_documents(db_manager, monkeypatch):
     from database import DocumentRepository
     from document_visibility import visibility_where_clause
     import document_tree
@@ -521,6 +521,19 @@ def test_postgres_read_surfaces_filter_hidden_documents(db_manager):
         names = [c["name"] for c in children["children"]]
         assert "private" not in names
         assert "shared" in names
+
+        # The owner sees which files are private, whichever store lists them.
+        adapter = SimpleNamespace(list_documents=lambda prefix=None: [
+            {"document_id": "vis-doc-a", "source_uri": "/team/private/alpha.pdf", "chunk_count": 1},
+            {"document_id": "vis-doc-b", "source_uri": "/team/shared/beta.txt", "chunk_count": 1},
+        ])
+        monkeypatch.setattr("services.get_lancedb_adapter", lambda: adapter)
+        for source in ("postgres", "lancedb"):
+            for folder, private in (("/team/private", True), ("/team/shared", False)):
+                listing = document_tree.get_tree_children(
+                    parent_path=folder, visibility=owner, source=source
+                )
+                assert [c["private"] for c in listing["children"]] == [private], source
 
         tree_stats = document_tree.get_tree_stats(visibility=stranger)
         assert tree_stats["total_documents"] == 1

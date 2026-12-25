@@ -287,8 +287,11 @@ async def get_user_endpoint(user_id: str):
         )
 
 
-@identity_router.post("/users", status_code=201, dependencies=[Depends(require_team_edition), Depends(require_admin)])
-async def create_user_endpoint(request: Request):
+@identity_router.post("/users", status_code=201, dependencies=[Depends(require_team_edition)])
+async def create_user_endpoint(
+    request: Request,
+    key_record: Optional[dict] = Depends(require_admin),
+):
     """Create a new user (admin only)."""
     from users import create_user
     try:
@@ -306,10 +309,10 @@ async def create_user_endpoint(request: Request):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Failed to create user. Check role and email uniqueness.",
             )
-        from activity_log import log_activity
+        from activity_log import actor_fields, log_activity
         log_activity(
             "user.created",
-            details={"user_id": user["id"], "email": user.get("email"), "role": user["role"]},
+            **actor_fields(key_record, {"user_id": user["id"], "email": user.get("email"), "role": user["role"]}),
         )
         return user
     except HTTPException:
@@ -322,8 +325,12 @@ async def create_user_endpoint(request: Request):
         )
 
 
-@identity_router.put("/users/{user_id}", dependencies=[Depends(require_team_edition), Depends(require_admin)])
-async def update_user_endpoint(user_id: str, request: Request):
+@identity_router.put("/users/{user_id}", dependencies=[Depends(require_team_edition)])
+async def update_user_endpoint(
+    user_id: str,
+    request: Request,
+    key_record: Optional[dict] = Depends(require_admin),
+):
     """Update a user (admin only)."""
     from users import update_user
     try:
@@ -337,10 +344,10 @@ async def update_user_endpoint(user_id: str, request: Request):
         )
         if not user:
             raise HTTPException(status_code=404, detail="User not found or invalid data")
-        from activity_log import log_activity
+        from activity_log import actor_fields, log_activity
         log_activity(
             "user.updated",
-            details={"user_id": user_id, "changed_fields": list(body.keys())},
+            **actor_fields(key_record, {"user_id": user_id, "changed_fields": list(body.keys())}),
         )
         return user
     except HTTPException:
@@ -353,8 +360,11 @@ async def update_user_endpoint(user_id: str, request: Request):
         )
 
 
-@identity_router.delete("/users/{user_id}", dependencies=[Depends(require_team_edition), Depends(require_admin)])
-async def delete_user_endpoint(user_id: str):
+@identity_router.delete("/users/{user_id}", dependencies=[Depends(require_team_edition)])
+async def delete_user_endpoint(
+    user_id: str,
+    key_record: Optional[dict] = Depends(require_admin),
+):
     """Delete a user (admin only)."""
     from users import delete_user, count_admins, get_user, ROLE_ADMIN
     try:
@@ -367,8 +377,11 @@ async def delete_user_endpoint(user_id: str):
         deleted = delete_user(user_id)
         if not deleted:
             raise HTTPException(status_code=404, detail="User not found")
-        from activity_log import log_activity
-        log_activity("user.deleted", details={"user_id": user_id})
+        from activity_log import actor_fields, log_activity
+        log_activity(
+            "user.deleted",
+            **actor_fields(key_record, {"user_id": user_id, "email": user.get("email") if user else None}),
+        )
         return {"ok": True, "deleted": user_id}
     except HTTPException:
         raise
@@ -380,8 +393,12 @@ async def delete_user_endpoint(user_id: str):
         )
 
 
-@identity_router.post("/users/{user_id}/role", dependencies=[Depends(require_team_edition), Depends(require_admin)])
-async def change_user_role_endpoint(user_id: str, request: Request):
+@identity_router.post("/users/{user_id}/role", dependencies=[Depends(require_team_edition)])
+async def change_user_role_endpoint(
+    user_id: str,
+    request: Request,
+    key_record: Optional[dict] = Depends(require_admin),
+):
     """Change a user's role (admin only)."""
     from users import change_role, count_admins, get_user, ROLE_ADMIN
     try:
@@ -405,14 +422,14 @@ async def change_user_role_endpoint(user_id: str, request: Request):
         updated = change_role(user_id, new_role)
         if not updated:
             raise HTTPException(status_code=404, detail="User not found")
-        from activity_log import log_activity
+        from activity_log import actor_fields, log_activity
         log_activity(
             "user.role_changed",
-            details={
-                "user_id": user_id, 
-                "old_role": user.get("role") if user else None, 
-                "new_role": new_role
-            },
+            **actor_fields(key_record, {
+                "user_id": user_id,
+                "old_role": user.get("role") if user else None,
+                "new_role": new_role,
+            }),
         )
         return {"ok": True, "user_id": user_id, "new_role": new_role}
     except HTTPException:

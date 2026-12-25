@@ -421,7 +421,8 @@ class DocumentRepository:
     def insert_chunks(
         self,
         chunks: List[Tuple[str, int, str, str, List[float], Optional[Dict[str, Any]]]],
-        batch_size: int = 100
+        batch_size: int = 100,
+        access: Optional[Tuple[Optional[str], str]] = None,
     ) -> int:
         """
         Insert document chunks into database.
@@ -429,13 +430,18 @@ class DocumentRepository:
         Args:
             chunks: List of (document_id, chunk_index, text, source_uri, embedding, metadata)
             batch_size: Batch size for insertion
+            access: Optional (owner_id, visibility), stored in the same
+                transaction, so that a private document is never visible to others
             
         Returns:
             Number of chunks inserted
         """
-        self.db.execute_many(
-            self._INSERT_CHUNKS_SQL, self._chunk_rows(chunks), page_size=batch_size
-        )
+        if access is None:
+            sql, rows = self._INSERT_CHUNKS_SQL, self._chunk_rows(chunks)
+        else:
+            sql = self._INSERT_CHUNKS_WITH_ACCESS_SQL
+            rows = [row + tuple(access) for row in self._chunk_rows(chunks)]
+        self.db.execute_many(sql, rows, page_size=batch_size)
         logger.info(f"Inserted {len(chunks)} chunks into database")
         self._analyze_after_insert()
         return len(chunks)
@@ -479,12 +485,7 @@ class DocumentRepository:
             access = (owner_id, 'private' if is_private else 'shared')
             execute_values(
                 cursor,
-                """
-                INSERT INTO document_chunks
-                (document_id, chunk_index, text_content, source_uri, embedding, metadata,
-                 owner_id, visibility)
-                VALUES %s
-                """,
+                self._INSERT_CHUNKS_WITH_ACCESS_SQL,
                 [row + access for row in self._chunk_rows(chunks)],
                 page_size=batch_size,
             )
@@ -498,6 +499,13 @@ class DocumentRepository:
     _INSERT_CHUNKS_SQL = """
         INSERT INTO document_chunks 
         (document_id, chunk_index, text_content, source_uri, embedding, metadata)
+        VALUES %s
+        """
+
+    _INSERT_CHUNKS_WITH_ACCESS_SQL = """
+        INSERT INTO document_chunks
+        (document_id, chunk_index, text_content, source_uri, embedding, metadata,
+         owner_id, visibility)
         VALUES %s
         """
 
@@ -1223,7 +1231,9 @@ class DocumentRepository:
             source_uri,
             embedding::text as embedding,
             metadata,
-            indexed_at
+            indexed_at,
+            owner_id,
+            visibility
         FROM document_chunks
         {where_sql}
         ORDER BY document_id, chunk_index
@@ -1244,48 +1254,13 @@ class DocumentRepository:
                     'source_uri': row['source_uri'],
                     'embedding': row['embedding'],
                     'metadata': row['metadata'],
-                    'indexed_at': row['indexed_at'].isoformat() if row['indexed_at'] else None
+                    'indexed_at': row['indexed_at'].isoformat() if row['indexed_at'] else None,
+                    'owner_id': row['owner_id'],
+                    'visibility': row['visibility'],
                 })
             
             logger.info(f"Exported {len(export_data)} chunks matching filters: {filters}")
             return export_data
-    
-    def restore_documents(self, backup_data: List[Dict[str, Any]]) -> int:
-        """
-        Restore documents from backup data.
-        
-        Args:
-            backup_data: List of document chunks from export_documents
-            
-        Returns:
-            Number of chunks restored
-        """
-        if not backup_data:
-            return 0
-        
-        # Prepare data for insertion
-        chunks_to_insert = []
-        for chunk in backup_data:
-            chunks_to_insert.append((
-                chunk['document_id'],
-                chunk['chunk_index'],
-                chunk['text_content'],
-                chunk['source_uri'],
-                chunk['embedding'],  # Already in text format from export
-                json.dumps(chunk['metadata']) if isinstance(chunk['metadata'], dict) else chunk['metadata']
-            ))
-        
-        # Insert chunks
-        query = """
-        INSERT INTO document_chunks 
-        (document_id, chunk_index, text_content, source_uri, embedding, metadata)
-        VALUES %s
-        ON CONFLICT (document_id, chunk_index) DO NOTHING
-        """
-        
-        self.db.execute_many(query, chunks_to_insert, page_size=100)
-        logger.info(f"Restored {len(chunks_to_insert)} chunks from backup")
-        return len(chunks_to_insert)
 
 
 # Global database manager instance

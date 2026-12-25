@@ -41,6 +41,21 @@ def _visibility_sql(visibility: Optional[Tuple[str, list]]) -> Tuple[str, list]:
     return "", []
 
 
+# A private document without an owner is visible like a shared one.
+_IS_PRIVATE_SQL = "BOOL_OR(visibility = 'private' AND owner_id IS NOT NULL)"
+
+
+def _private_document_ids() -> set:
+    """Ids of private documents (LanceDB doesn't store the visibility)."""
+    with _get_db_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT DISTINCT document_id FROM document_chunks "
+            "WHERE visibility = 'private' AND owner_id IS NOT NULL"
+        )
+        return {row[0] for row in cur.fetchall()}
+
+
 def _filter_hidden_docs(
     docs: List[Dict[str, Any]],
     hidden_document_ids: Optional[List[str]],
@@ -92,7 +107,9 @@ def get_tree_children(
             docs = _filter_hidden_docs(adapter.list_documents(prefix=parent), hidden_document_ids)
 
             
-            # Format rows: (norm_uri, document_id, chunk_count, indexed_at, last_updated)
+            private_ids = _private_document_ids()
+
+            # Format rows: (norm_uri, document_id, chunk_count, indexed_at, last_updated, is_private)
             all_rows = []
             for doc in docs:
                 norm_uri = _normalize_path(doc["source_uri"])
@@ -105,7 +122,10 @@ def get_tree_children(
                     except Exception:
                         pass
                 
-                all_rows.append((norm_uri, doc["document_id"], doc["chunk_count"], indexed_at, indexed_at))
+                all_rows.append((
+                    norm_uri, doc["document_id"], doc["chunk_count"], indexed_at, indexed_at,
+                    doc["document_id"] in private_ids,
+                ))
                 
             # Filter in Python if parent is set
             rows = []
@@ -136,7 +156,8 @@ def get_tree_children(
                         document_id,
                         COUNT(*) AS chunk_count,
                         MIN(indexed_at) AS indexed_at,
-                        MAX(indexed_at) AS last_updated
+                        MAX(indexed_at) AS last_updated,
+                        {_IS_PRIVATE_SQL} AS is_private
                     FROM document_chunks
                     WHERE {NORMALIZED_URI_SQL} LIKE %s {vis_sql}
                     GROUP BY norm_uri, document_id
@@ -152,7 +173,7 @@ def get_tree_children(
 
         parent_depth = len(parent.split("/")) if parent else 0
 
-        for norm_uri, document_id, chunk_count, indexed_at, last_updated in rows:
+        for norm_uri, document_id, chunk_count, indexed_at, last_updated, is_private in rows:
             # Strip the parent prefix to get relative path
             if parent:
                 if not norm_uri.startswith(parent + "/"):
@@ -182,6 +203,7 @@ def get_tree_children(
                     "chunk_count": chunk_count,
                     "indexed_at": indexed_at.isoformat() if indexed_at else None,
                     "last_updated": last_updated.isoformat() if last_updated else None,
+                    "private": bool(is_private),
                 })
             else:
                 # Child is inside a subfolder

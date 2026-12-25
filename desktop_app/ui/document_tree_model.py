@@ -34,7 +34,7 @@ class TreeNode:
         "name", "path", "node_type", "parent", "children", "row",
         "is_fetched", "is_fetching",
         "document_count", "latest_indexed_at",
-        "document_id", "chunk_count", "indexed_at", "last_updated",
+        "document_id", "chunk_count", "indexed_at", "last_updated", "is_private",
     )
 
     def __init__(
@@ -64,6 +64,7 @@ class TreeNode:
         self.chunk_count = 0
         self.indexed_at: Optional[str] = None
         self.last_updated: Optional[str] = None
+        self.is_private = False
 
 
 # Column indices
@@ -94,6 +95,7 @@ class DocumentTreeModel(QAbstractItemModel):
         # Cache icons to avoid re-creating per call
         self._folder_icon: Optional[QIcon] = None
         self._file_icon: Optional[QIcon] = None
+        self._private_icon: Optional[QIcon] = None
 
     def set_source(self, source: str) -> None:
         """Change the data source and reload tree."""
@@ -196,7 +198,9 @@ class DocumentTreeModel(QAbstractItemModel):
         if role == Qt.DecorationRole and col == COL_NAME:
             return self._icon_for(node)
 
-        if role == Qt.ToolTipRole and col == COL_NAME:
+        if role == Qt.ToolTipRole and col in (COL_NAME, COL_TYPE):
+            if node.is_private:
+                return f"{node.path}\nPrivate — visible only to its owner and admins"
             return node.path
 
         if role == Qt.UserRole:
@@ -233,7 +237,7 @@ class DocumentTreeModel(QAbstractItemModel):
         if col == COL_TYPE:
             if node.node_type == "folder":
                 return "Folder"
-            return "File"
+            return "File (private)" if node.is_private else "File"
         if col == COL_CHUNKS:
             if node.node_type == "folder":
                 return str(node.document_count) if node.document_count else ""
@@ -259,6 +263,10 @@ class DocumentTreeModel(QAbstractItemModel):
             if self._folder_icon is None:
                 self._folder_icon = qta.icon("fa5s.folder", color="#f59e0b")
             return self._folder_icon
+        if node.is_private:
+            if self._private_icon is None:
+                self._private_icon = qta.icon("fa5s.lock", color="#f59e0b")
+            return self._private_icon
         if self._file_icon is None:
             self._file_icon = qta.icon("fa5s.file-alt", color="#6366f1")
         return self._file_icon
@@ -346,6 +354,7 @@ class DocumentTreeModel(QAbstractItemModel):
                 child_node.chunk_count = child.get("chunk_count", 0)
                 child_node.indexed_at = child.get("indexed_at")
                 child_node.last_updated = child.get("last_updated")
+                child_node.is_private = bool(child.get("private"))
             new_children.append(child_node)
 
         # Fix row indices (we may have skipped empty names)

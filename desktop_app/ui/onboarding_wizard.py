@@ -1,5 +1,5 @@
 """
-First-Run Onboarding Wizard for PGVectorRAGIndexer.
+First-Run Onboarding Wizard for RagVault.
 
 Shown once on first launch. Guides the user through five steps:
   1. Connect  — choose local Docker or remote server
@@ -285,7 +285,7 @@ class OnboardingWizard(QDialog):
         icon_lbl.setAlignment(Qt.AlignCenter)
         layout.addWidget(icon_lbl)
 
-        title = QLabel("Welcome to PGVectorRAGIndexer")
+        title = QLabel("Welcome to RagVault")
         title.setAlignment(Qt.AlignCenter)
         title.setStyleSheet(
             f"font-size: 22px; font-weight: 700; color: {Theme.TEXT_PRIMARY};"
@@ -313,7 +313,7 @@ class OnboardingWizard(QDialog):
         layout.setSpacing(14)
 
         self._add_step_heading(layout, "Connect to Your Server",
-                               "Where is the PGVectorRAGIndexer server running?")
+                               "Where is the RagVault server running?")
 
         # --- Local option ---
         self._radio_local = QRadioButton(
@@ -329,7 +329,7 @@ class OnboardingWizard(QDialog):
 
         local_note = QLabel(
             "    Docker Desktop must be running.  "
-            "PGVectorRAGIndexer manages the server containers for you automatically."
+            "RagVault manages the server containers for you automatically."
         )
         local_note.setWordWrap(True)
         local_note.setStyleSheet(
@@ -353,7 +353,7 @@ class OnboardingWizard(QDialog):
         layout.addWidget(self._radio_remote)
 
         remote_note = QLabel(
-            "    Connect to your company's PGVectorRAGIndexer server. "
+            "    Connect to your company's RagVault server. "
             "No Docker needed on this machine — just enter the server URL and API key."
         )
         remote_note.setWordWrap(True)
@@ -465,7 +465,7 @@ class OnboardingWizard(QDialog):
         self._add_step_heading(
             layout,
             "License Key  (Optional)",
-            "PGVectorRAGIndexer is free as Community edition — no key required."
+            "RagVault is free as Community edition — no key required."
         )
 
         desc = QLabel(

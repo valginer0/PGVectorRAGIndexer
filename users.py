@@ -77,6 +77,7 @@ def create_user(
     auth_provider: str = AUTH_PROVIDER_API_KEY,
     api_key_id: Optional[int] = None,
     client_id: Optional[str] = None,
+    is_active: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Create a new user.
 
@@ -94,13 +95,13 @@ def create_user(
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO users (email, display_name, role, auth_provider, api_key_id, client_id)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                INSERT INTO users (email, display_name, role, auth_provider, api_key_id, client_id, is_active)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 RETURNING id, email, display_name, role, auth_provider,
                           api_key_id, client_id, created_at, updated_at,
                           last_login_at, is_active
                 """,
-                (email, display_name, role, auth_provider, api_key_id, client_id),
+                (email, display_name, role, auth_provider, api_key_id, client_id, is_active),
             )
             row = cursor.fetchone()
             conn.commit()

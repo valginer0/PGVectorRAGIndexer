@@ -377,6 +377,25 @@ def get_document_visibility(document_id: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+def get_source_uris(document_ids: List[str]) -> Dict[str, str]:
+    """Map document ids to their paths, for the activity log.
+
+    Best-effort: an activity entry without the path is better than none.
+    """
+    try:
+        with _get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT DISTINCT ON (document_id) document_id, source_uri "
+                "FROM document_chunks WHERE document_id = ANY(%s) ORDER BY document_id",
+                (list(document_ids),),
+            )
+            return dict(cursor.fetchall())
+    except Exception as e:
+        logger.warning("Could not look up document paths for the activity log: %s", e)
+        return {}
+
+
 def list_user_documents(
     user_id: str,
     visibility: Optional[str] = None,

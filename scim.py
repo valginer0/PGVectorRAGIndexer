@@ -116,6 +116,19 @@ def user_to_scim(user: Dict[str, Any], base_url: str = "") -> Dict[str, Any]:
     return scim_user
 
 
+def _scim_bool(value: Any) -> bool:
+    """Read a SCIM boolean.
+
+    Microsoft Entra sends booleans as the strings "True" and "False", and
+    bool("False") is True: a deactivated user would have stayed active.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    raise ValueError(f"Invalid boolean value for 'active': {value!r}")
+
+
 def scim_to_user_params(scim_data: Dict[str, Any]) -> Dict[str, Any]:
     """Extract internal user parameters from a SCIM User resource.
 
@@ -142,7 +155,7 @@ def scim_to_user_params(scim_data: Dict[str, Any]) -> Dict[str, Any]:
 
     # active → is_active
     if "active" in scim_data:
-        params["is_active"] = bool(scim_data["active"])
+        params["is_active"] = _scim_bool(scim_data["active"])
 
     # Custom extension: role
     ext = scim_data.get(CUSTOM_SCHEMA_ROLE, {})
@@ -342,7 +355,7 @@ def _apply_single_attr(path: str, value: Any, kwargs: Dict[str, Any]) -> None:
     elif path_lower == "displayname":
         kwargs["display_name"] = value
     elif path_lower == "active":
-        kwargs["is_active"] = bool(value)
+        kwargs["is_active"] = _scim_bool(value)
     elif path_lower == "name.formatted":
         kwargs["display_name"] = value
     elif path_lower == "name.givenname" or path_lower == "name.familyname":

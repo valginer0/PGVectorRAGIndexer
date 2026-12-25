@@ -27,6 +27,7 @@ def write_indexed_document(
     lancedb_enabled: bool,
     rebuild_fts: bool = True,
     operation_label: str = "document",
+    access: Optional[tuple[Optional[str], str]] = None,
 ) -> None:
     """
     Store indexed chunks in PostgreSQL and the derived LanceDB index.
@@ -36,6 +37,9 @@ def write_indexed_document(
     old version until PostgreSQL has the new one. A marker on disk covers the
     time in between: if the process dies there, the marker is still present after
     the restart and the repair sync rebuilds LanceDB from PostgreSQL.
+
+    ``access`` is the (owner_id, visibility) of a new document. An existing one
+    keeps its own.
 
     If LanceDB fails after the commit, the old PostgreSQL chunks are restored
     from a backup, and the marker stays so that the index is rebuilt.
@@ -51,6 +55,7 @@ def write_indexed_document(
             lancedb_enabled=lancedb_enabled,
             rebuild_fts=rebuild_fts,
             operation_label=operation_label,
+            access=access,
         )
 
 
@@ -65,6 +70,7 @@ def _write_indexed_document(
     lancedb_enabled: bool,
     rebuild_fts: bool,
     operation_label: str,
+    access: Optional[tuple[Optional[str], str]],
 ) -> None:
     """Body of write_indexed_document(), run while holding the write lock."""
     mutation_active = bool(lancedb_enabled)
@@ -84,6 +90,8 @@ def _write_indexed_document(
                 from services import get_lancedb_adapter
                 markers.append(get_lancedb_adapter().mark_replacement_started())
             repository.replace_document_chunks(document_id, chunks)
+        elif access is not None:
+            repository.insert_chunks(chunks, access=access)
         else:
             repository.insert_chunks(chunks)
         postgres_committed = True

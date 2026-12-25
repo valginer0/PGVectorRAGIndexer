@@ -355,9 +355,16 @@ class SearchTab(QWidget):
         self.min_score_spin = QDoubleSpinBox()
         self.min_score_spin.setRange(0.0, 1.0)
         self.min_score_spin.setSingleStep(0.05)
-        self.min_score_spin.setValue(0.3)
+        # 0 = show everything: a file found by its words can have a low score.
+        self.min_score_spin.setValue(0.0)
+        self.min_score_spin.setToolTip(
+            "Hide results with a lower score. 0 shows everything.\n"
+            "A file that has the exact reference number you searched for is always shown."
+        )
         self.min_score_spin.setMinimumWidth(80)
-        options_layout.addWidget(self.min_score_spin)        # Metric
+        options_layout.addWidget(self.min_score_spin)
+
+        # Metric
         from PySide6.QtWidgets import QListView
         options_layout.addWidget(QLabel("Metric:"))
         self.metric_combo = QComboBox()

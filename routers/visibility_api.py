@@ -79,6 +79,7 @@ async def set_document_visibility_endpoint(
         set_document_visibility,
         set_document_owner_and_visibility,
         set_document_owner,
+        get_source_uris,
     )
     try:
         body = await request.json()
@@ -117,10 +118,15 @@ async def set_document_visibility_endpoint(
         if updated == 0:
             raise HTTPException(status_code=404, detail="Document not found")
 
-        from activity_log import log_activity
+        from activity_log import actor_fields, log_activity
         log_activity(
             "document.visibility_changed",
-            details={"document_id": document_id, "visibility": visibility, "owner_id": owner_id},
+            **actor_fields(key_record, {
+                "visibility": visibility,
+                "source_uri": get_source_uris([document_id]).get(document_id),
+                "document_id": document_id,
+                "owner_id": owner_id,
+            }),
         )
         return {"ok": True, "document_id": document_id, "chunks_updated": updated}
     except HTTPException:
@@ -133,10 +139,14 @@ async def set_document_visibility_endpoint(
         )
 
 
-@visibility_router.post("/documents/{document_id}/transfer", dependencies=[Depends(require_admin)])
-async def transfer_document_ownership_endpoint(document_id: str, request: Request):
+@visibility_router.post("/documents/{document_id}/transfer")
+async def transfer_document_ownership_endpoint(
+    document_id: str,
+    request: Request,
+    key_record: Optional[dict] = Depends(require_admin),
+):
     """Transfer document ownership to another user (admin only)."""
-    from document_visibility import transfer_ownership
+    from document_visibility import get_source_uris, transfer_ownership
     try:
         body = await request.json()
         new_owner_id = body.get("new_owner_id")
@@ -149,10 +159,14 @@ async def transfer_document_ownership_endpoint(document_id: str, request: Reques
         if updated == 0:
             raise HTTPException(status_code=404, detail="Document not found")
 
-        from activity_log import log_activity
+        from activity_log import actor_fields, log_activity
         log_activity(
             "document.ownership_transferred",
-            details={"document_id": document_id, "new_owner_id": new_owner_id},
+            **actor_fields(key_record, {
+                "source_uri": get_source_uris([document_id]).get(document_id),
+                "document_id": document_id,
+                "new_owner_id": new_owner_id,
+            }),
         )
         return {"ok": True, "document_id": document_id, "chunks_updated": updated}
     except HTTPException:
@@ -203,10 +217,13 @@ async def list_user_documents_endpoint(
         )
 
 
-@visibility_router.post("/documents/bulk-visibility", dependencies=[Depends(require_admin)])
-async def bulk_set_visibility_endpoint(request: Request):
+@visibility_router.post("/documents/bulk-visibility")
+async def bulk_set_visibility_endpoint(
+    request: Request,
+    key_record: Optional[dict] = Depends(require_admin),
+):
     """Set visibility for multiple documents at once (admin only)."""
-    from document_visibility import bulk_set_visibility
+    from document_visibility import bulk_set_visibility, get_source_uris
     try:
         body = await request.json()
         document_ids = body.get("document_ids", [])
@@ -220,10 +237,15 @@ async def bulk_set_visibility_endpoint(request: Request):
         if updated == -1:
             raise HTTPException(status_code=400, detail="Invalid visibility value. Use 'shared' or 'private'.")
 
-        from activity_log import log_activity
+        from activity_log import actor_fields, log_activity
         log_activity(
             "document.bulk_visibility_changed",
-            details={"document_ids": document_ids, "visibility": visibility, "chunks_updated": updated},
+            **actor_fields(key_record, {
+                "visibility": visibility,
+                "source_uris": list(get_source_uris(document_ids).values()),
+                "document_ids": document_ids,
+                "chunks_updated": updated,
+            }),
         )
         return {"ok": True, "chunks_updated": updated}
     except HTTPException:
@@ -256,8 +278,12 @@ async def list_collection_grants_endpoint(role: Optional[str] = Query(default=No
         )
 
 
-@visibility_router.put("/roles/{role}/collections/{namespace}", dependencies=[Depends(require_admin)])
-async def grant_collection_endpoint(role: str, namespace: str):
+@visibility_router.put("/roles/{role}/collections/{namespace}")
+async def grant_collection_endpoint(
+    role: str,
+    namespace: str,
+    key_record: Optional[dict] = Depends(require_admin),
+):
     """Grant a role read access to a collection/namespace (admin only).
 
     Use namespace '*' to make a listed role unrestricted. A role with no
@@ -267,10 +293,10 @@ async def grant_collection_endpoint(role: str, namespace: str):
     try:
         if not grant_collection(role, namespace):
             raise HTTPException(status_code=404, detail=f"Unknown role: {role}")
-        from activity_log import log_activity
+        from activity_log import actor_fields, log_activity
         log_activity(
             "role.collection_granted",
-            details={"role": role, "namespace": namespace},
+            **actor_fields(key_record, {"role": role, "namespace": namespace}),
         )
         return {"ok": True, "role": role, "namespace": namespace}
     except HTTPException:
@@ -285,18 +311,22 @@ async def grant_collection_endpoint(role: str, namespace: str):
         )
 
 
-@visibility_router.delete("/roles/{role}/collections/{namespace}", dependencies=[Depends(require_admin)])
-async def revoke_collection_endpoint(role: str, namespace: str):
+@visibility_router.delete("/roles/{role}/collections/{namespace}")
+async def revoke_collection_endpoint(
+    role: str,
+    namespace: str,
+    key_record: Optional[dict] = Depends(require_admin),
+):
     """Revoke a role's access to a collection/namespace (admin only)."""
     from collection_grants import revoke_collection
     try:
         deleted = revoke_collection(role, namespace)
         if not deleted:
             raise HTTPException(status_code=404, detail="Grant not found")
-        from activity_log import log_activity
+        from activity_log import actor_fields, log_activity
         log_activity(
             "role.collection_revoked",
-            details={"role": role, "namespace": namespace},
+            **actor_fields(key_record, {"role": role, "namespace": namespace}),
         )
         return {"ok": True, "role": role, "namespace": namespace}
     except HTTPException:

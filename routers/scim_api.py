@@ -139,6 +139,8 @@ async def scim_create_user(request: Request):
         )
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=scim_error(400, str(e), "invalidValue"))
     except Exception as e:
         logger.error(f"SCIM create user failed: {e}")
         raise HTTPException(status_code=500, detail=scim_error(500, str(e)))
@@ -169,6 +171,8 @@ async def scim_replace_user(user_id: str, request: Request):
         return JSONResponse(content=user_to_scim(updated, base_url), media_type="application/scim+json")
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=scim_error(400, str(e), "invalidValue"))
     except Exception as e:
         logger.error(f"SCIM replace user failed: {e}")
         raise HTTPException(status_code=500, detail=scim_error(500, str(e)))
@@ -208,6 +212,8 @@ async def scim_patch_user(user_id: str, request: Request):
         return JSONResponse(content=user_to_scim(updated, base_url), media_type="application/scim+json")
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=scim_error(400, str(e), "invalidValue"))
     except Exception as e:
         logger.error(f"SCIM patch user failed: {e}")
         raise HTTPException(status_code=500, detail=scim_error(500, str(e)))

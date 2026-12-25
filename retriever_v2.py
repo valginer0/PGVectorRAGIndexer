@@ -499,10 +499,17 @@ class DocumentRetriever:
         self,
         query: str,
         top_k: Optional[int] = None,
-        filters: Optional[Dict[str, Any]] = None
+        filters: Optional[Dict[str, Any]] = None,
+        min_score: Optional[float] = None,
     ) -> Tuple[List[SearchResult], Dict[str, Any]]:
         """
         Search using the backend LanceDB parent-child engine.
+
+        Args:
+            min_score: Leave out results with a lower relevance score. Only an
+                explicit value counts, not the configured similarity threshold:
+                documents found by their words can have a low vector similarity.
+                Documents that have the reference number asked for always stay.
 
         Returns:
             Tuple of (results, diagnostics)
@@ -538,6 +545,9 @@ class DocumentRetriever:
         results = []
         for i, row in enumerate(raw_results, 1):
             relevance_score = max(0.0, min(1.0, 1.0 - row["distance"]))
+            reference_match = row.get("reference_match", 0)
+            if min_score is not None and relevance_score < min_score and not reference_match:
+                continue
 
             results.append(SearchResult(
                 chunk_id=row["chunk_id"],
@@ -547,7 +557,8 @@ class DocumentRetriever:
                 source_uri=row["source_uri"],
                 distance=row["distance"],
                 relevance_score=relevance_score,
-                rank_score=relevance_score,
+                # Above every other result, also when results are grouped by file
+                rank_score=relevance_score + reference_match,
                 metadata=row.get("metadata"),
                 document_type=row.get("metadata", {}).get("type")
             ))
@@ -1067,11 +1078,9 @@ class DocumentRetriever:
             List of SearchResult objects
         """
         if self._should_use_lancedb(source):
-            # Note: We intentionally ignore min_score / similarity_threshold in the LanceDB path.
-            # LanceDB parent-child search utilizes FTS-staged parent retrieval, which means relevant
-            # documents can have low or negative vector similarity scores in their child chunks.
-            # Applying a similarity threshold would filter out valid FTS-selected results.
-            results, _ = self.search_lancedb_parent_child(query, top_k, filters)
+            # Note: the configured similarity_threshold is not used here; see
+            # search_lancedb_parent_child(). A min_score that was asked for is.
+            results, _ = self.search_lancedb_parent_child(query, top_k, filters, min_score=min_score)
             return results
 
         # Use config defaults if not specified

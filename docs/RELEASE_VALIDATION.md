@@ -37,6 +37,34 @@ without condition 1 is an unauthenticated API on the network.
 
 ## Results
 
+### v2.17.4 — PASSED, 2026-12-25
+
+**Tested on an UPGRADED install, not a fresh one.** Installed from the signed MSI
+of the v2.17.4 release page.
+
+| # | Observed |
+|---|---|
+| 1 | App on `ghcr.io/valginer0/pgvectorragindexer:2.17.4`, healthy, bound to loopback only |
+| 2 | `GET /documents` → **200** with no `X-API-Key` header |
+| 3 | Desktop app v2.17.4 connected, loaded the document tree and showed both search indexes in sync |
+
+| | Before | After upgrade |
+|---|---|---|
+| Documents | 2,401 | **2,401** |
+| Chunks | 131,218 | **131,218** |
+
+All six comparison searches returned identical results. No migration was needed, and
+the start log shows no errors.
+
+**The automatic index repair was not exercised by this upgrade**, because this
+database had been repaired by hand the day before (see v2.17.3). It was checked
+separately with the published 2.17.4 image on a throwaway stack:
+
+| Database | Result |
+|---|---|
+| Created by 2.17.3 on Debian 12 (collation 2.36), 31 documents | Backup made, indexes rebuilt, all databases at 2.41, all documents present, search and replacement work |
+| New | No repair, no false data-loss message, upload and search work |
+
 ### v2.17.3 — PASSED, 2026-12-24, with one finding outside the application
 
 **Tested on an UPGRADED install, not a fresh one.** Installed from the signed MSI

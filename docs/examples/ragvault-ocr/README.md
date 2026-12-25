@@ -26,7 +26,7 @@ cd "$run_dir"
 mkdir -p documents backups data empty-license responses
 cp "$fixtures/synthetic_service_manual.pdf" "$fixtures/synthetic_scanned_retention.pdf" documents/
 curl -fsSL --max-time 30 \
-  'https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/12599c5e0b90af454656437f043a947adf4ab52c/docker-compose.yml' \
+  'https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/78a708d406df3d6c8a135e2b87c95dc8b5728a44/docker-compose.yml' \
   -o docker-compose.yml
 
 sha256sum -c <<'CHECKSUMS'
@@ -114,4 +114,4 @@ In the independent v2.17.2 backend run that this guide adapts, the backend produ
 
 This evaluation starts the backend directly. Desktop setup, air-gapped provisioning, complex scanned layouts, handwriting, page-accurate citations and large-corpus performance require separate validation. RagVault returns passages. Any generated answer or data transfer by a connected AI client depends on that client.
 
-[Community evaluation and commercial licensing](https://github.com/valginer0/PGVectorRAGIndexer/blob/7f86a23a7c9ef4439adaacbee7421cd2795e5621/COMMERCIAL.md) · [Self-Service pricing and terms](https://www.ragvault.net/#pricing)
+[Community evaluation and commercial licensing](https://github.com/valginer0/PGVectorRAGIndexer/blob/e2d8af0ae4d125a6b31ca83b9af2f9bf834c0ceb/COMMERCIAL.md) · [Self-Service pricing and terms](https://www.ragvault.net/#pricing)

@@ -1,4 +1,4 @@
-# Quick Start Guide - PGVectorRAGIndexer v2.17.4
+# Quick Start Guide - PGVectorRAGIndexer v2.17.5
 
 Get up and running in 5 minutes!
 > 🔒 **Network safety tip**
@@ -6,7 +6,7 @@ Get up and running in 5 minutes!
 > This helps prevent other users on the same network from accessing local services.
 > For home or private networks, this is not a concern.
 
-## 🆕 What's New in v2.17.4
+## 🆕 What's New in v2.17.5
 
 - **Restore Works Again**: **Undo Last Delete** and **Restore from Backup File** bring documents back, with their owner and visibility. In v2.17.4 they failed. Backups made with older versions can be restored too.
 - **Automatic User Creation (SCIM)**: Okta and Microsoft Entra can create and deactivate users again.

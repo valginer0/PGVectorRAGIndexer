@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.17.5] - 2026-12-26
+
 ### Fixed
 - **Deleted documents could not be restored.** "Undo Last Delete" and "Restore
   from Backup File" failed whenever the LanceDB search index was on, which is

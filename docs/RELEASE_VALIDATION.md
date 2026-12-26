@@ -37,6 +37,37 @@ without condition 1 is an unauthenticated API on the network.
 
 ## Results
 
+### v2.17.5 — PASSED, 2026-12-26
+
+**Tested on an UPGRADED install, not a fresh one.** Installed from the signed MSI
+of the v2.17.5 release page (12,345,344 bytes, SHA-256
+`28e72157b86c32cedd39589e4a39f7b094591ceb92af45d2b6fe7fc6689b8aa5`).
+
+| # | Observed |
+|---|---|
+| 1 | App on `ghcr.io/valginer0/pgvectorragindexer:2.17.5`, healthy, bound to loopback only |
+| 2 | `GET /documents` → **200** with no `X-API-Key` header |
+| 3 | Desktop app v2.17.5 connected and loaded the document list |
+
+| | Before | After upgrade |
+|---|---|---|
+| Documents | 2,401 | **2,401** |
+| Chunks | 131,218 | **131,218** |
+| Fingerprint of all document text | recorded | **identical** |
+| Database migration | 020 | **021** |
+
+All six comparison searches returned identical results. The first start took about
+2.5 minutes to become ready, about one minute of it for the automatic backup made
+before the migration.
+
+**Restore**, which failed with HTTP 500 in 2.17.4, was checked on the released
+version through the server's API, not by clicking the desktop app's Undo button:
+
+| Where | Result |
+|---|---|
+| This install, one invented file: export, delete, restore | Back with the same path and visibility, found by both search indexes; removed again, counts as before |
+| Published 2.17.5 image on a throwaway stack, 6 invented documents: export, bulk delete, restore | All 6 back and searchable |
+
 ### v2.17.4 — PASSED, 2026-12-25
 
 **Tested on an UPGRADED install, not a fresh one.** Installed from the signed MSI

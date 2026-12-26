@@ -212,3 +212,41 @@ def test_open_source_path_fallback(manage_tab):
         
         manage_tab.open_source_path("/path/to/file")
         mock_popen.assert_called_once_with(["xdg-open", "/path/to/file"])
+
+
+def test_restore_from_file_asks_for_a_file(manage_tab, mock_api_client, tmp_path):
+    """It used to restore the last export instead, if there was one."""
+    manage_tab.last_backup = {"backup_data": ["last export"]}
+    chosen = tmp_path / "backup.json"
+    chosen.write_text(json.dumps({"document_count": 1, "backup_data": ["from the file"]}))
+    mock_api_client.restore_documents.return_value = {"chunks_restored": 1, "made_private_count": 1}
+
+    with patch("desktop_app.ui.shared.pick_open_file", return_value=str(chosen)), \
+         patch("PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.Yes), \
+         patch("PySide6.QtWidgets.QMessageBox.information") as mock_info:
+        manage_tab.restore_file_btn.click()
+
+    mock_api_client.restore_documents.assert_called_once_with(["from the file"])
+    assert "now private" in mock_info.call_args[0][2]
+    assert manage_tab.last_backup == {"backup_data": ["last export"]}
+
+
+def test_restore_from_file_rejects_other_files(manage_tab, mock_api_client, tmp_path):
+    chosen = tmp_path / "other.json"
+    chosen.write_text("[]")
+    with patch("desktop_app.ui.shared.pick_open_file", return_value=str(chosen)), \
+         patch("PySide6.QtWidgets.QMessageBox.critical") as mock_error:
+        manage_tab.restore_file_btn.click()
+    mock_error.assert_called_once()
+    mock_api_client.restore_documents.assert_not_called()
+
+
+def test_undo_stays_available_after_a_failed_restore(manage_tab, mock_api_client):
+    manage_tab.last_backup = {"backup_data": ["x"]}
+    manage_tab.undo_btn.setEnabled(True)
+    mock_api_client.restore_documents.side_effect = RuntimeError("server error")
+    with patch("PySide6.QtWidgets.QMessageBox.question", return_value=QMessageBox.Yes), \
+         patch("PySide6.QtWidgets.QMessageBox.critical") as mock_error:
+        manage_tab.undo_btn.click()
+    mock_error.assert_called_once()
+    assert manage_tab.undo_btn.isEnabled() and manage_tab.last_backup

@@ -19,7 +19,7 @@ class AnalyticsConsentDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Help Improve PGVectorRAGIndexer")
+        self.setWindowTitle("Help Improve RagVault")
         self.setMinimumWidth(460)
         self.setModal(True)
         self._accepted = False
@@ -35,7 +35,7 @@ class AnalyticsConsentDialog(QDialog):
         layout.setContentsMargins(24, 20, 24, 20)
 
         # Icon + title
-        title = QLabel("Help Improve PGVectorRAGIndexer")
+        title = QLabel("Help Improve RagVault")
         title.setStyleSheet("font-size: 16px; font-weight: 600;")
         layout.addWidget(title)
 

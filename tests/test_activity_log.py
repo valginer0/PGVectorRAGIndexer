@@ -251,3 +251,112 @@ class TestActivityLogEndpoints:
     def test_version_endpoint_on_v1_router(self):
         """Verify /version is registered on v1_router (fixes /api/v1/version 404)."""
         assert "/version" in self.routes
+
+
+# ---------------------------------------------------------------------------
+# Who did it
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.database
+class TestActivityNamesTheUser:
+    """In 2.17.4 a visibility change was logged without the user or the file."""
+
+    USERS = {"act-admin": "admin", "act-user": "user"}
+
+    @pytest.fixture
+    def api(self, db_manager):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from auth import require_admin, require_api_key, require_team_edition
+        from auth import create_api_key_record
+        from database import DocumentRepository
+        from routers.identity_api import identity_router
+        from routers.maintenance_api import maintenance_router
+        from routers.visibility_api import visibility_router
+
+        DocumentRepository(db_manager).insert_chunks([
+            ("act-doc", 0, "text", "/hr/salaries.xlsx", [0.1] * 384, {}),
+        ])
+        keys = {}
+        with db_manager.get_cursor() as cursor:
+            for user_id, role in self.USERS.items():
+                record = create_api_key_record(f"key of {user_id}")
+                keys[user_id] = record
+                cursor.execute(
+                    "INSERT INTO users (id, email, role, api_key_id) VALUES (%s, %s, %s, %s)",
+                    (user_id, f"{user_id}@test.local", role, record["id"]),
+                )
+            cursor.execute("UPDATE document_chunks SET owner_id = 'act-user'")
+
+        app = FastAPI()
+        for router in (identity_router, maintenance_router, visibility_router):
+            app.include_router(router)
+        app.dependency_overrides[require_team_edition] = lambda: None
+        client = TestClient(app)
+
+        def call(user_id, method, path, **kwargs):
+            response = client.request(
+                method, path, headers={"X-API-Key": keys[user_id]["key"]}, **kwargs
+            )
+            assert response.status_code < 300, response.text
+            return response
+
+        with patch("auth.is_auth_required", return_value=True):
+            yield call
+
+        with db_manager.get_cursor() as cursor:
+            cursor.execute("DELETE FROM users WHERE email LIKE %s", ("%@test.local",))
+            cursor.execute(
+                "DELETE FROM api_keys WHERE id = ANY(%s)", ([k["id"] for k in keys.values()],)
+            )
+            cursor.execute("DELETE FROM activity_log")
+
+    def _latest(self, api, reader="act-admin"):
+        return api(reader, "GET", "/activity?limit=1").json()["entries"][0]
+
+    def test_visibility_change(self, api):
+        api("act-user", "PUT", "/documents/act-doc/visibility", json={"visibility": "private"})
+        entry = self._latest(api)
+        assert entry["action"] == "document.visibility_changed"
+        assert entry["user_id"] == "act-user"
+        assert entry["details"]["by"] == "act-user@test.local"
+        assert entry["details"]["source_uri"] == "/hr/salaries.xlsx"
+        assert entry["details"]["visibility"] == "private"
+
+    def test_only_auditors_see_the_path(self, api):
+        """Any key may read the log, and a path can give a private document away."""
+        api("act-admin", "POST", "/documents/bulk-visibility",
+            json={"document_ids": ["act-doc"], "visibility": "private"})
+        assert self._latest(api)["details"]["source_uris"] == ["/hr/salaries.xlsx"]
+        details = self._latest(api, reader="act-user")["details"]
+        assert details["by"] == "act-admin@test.local"
+        assert "source_uris" not in details
+        assert "salaries" in api("act-admin", "GET", "/activity/export").text
+        assert "salaries" not in api("act-user", "GET", "/activity/export").text
+
+    def test_admin_actions(self, api):
+        api("act-admin", "POST", "/documents/act-doc/transfer", json={"new_owner_id": "act-admin"})
+        assert self._latest(api)["user_id"] == "act-admin"
+        new = api("act-admin", "POST", "/users", json={"email": "new@test.local"}).json()
+        assert self._latest(api)["user_id"] == "act-admin"
+        api("act-admin", "PUT", f"/users/{new['id']}", json={"display_name": "New"})
+        assert self._latest(api)["user_id"] == "act-admin"
+        api("act-admin", "POST", f"/users/{new['id']}/role", json={"role": "admin"})
+        assert self._latest(api)["user_id"] == "act-admin"
+        api("act-admin", "DELETE", f"/users/{new['id']}")
+        entry = self._latest(api)
+        assert (entry["user_id"], entry["details"]["email"]) == ("act-admin", "new@test.local")
+
+    def test_nobody_can_log_in_another_users_name(self, api):
+        api("act-user", "POST", "/activity", json={
+            "action": "document.visibility_changed", "user_id": "act-admin",
+            "details": {"by": "act-admin@test.local", "note": 1},
+        })
+        entry = self._latest(api)
+        assert entry["user_id"] == "act-user"
+        assert entry["details"] == {"by": "act-user@test.local", "note": 1}
+
+    def test_without_accounts_nobody_is_named(self):
+        from activity_log import actor_fields
+        assert actor_fields(None, {"a": 1}) == {"details": {"a": 1}}

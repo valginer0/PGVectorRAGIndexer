@@ -11,7 +11,7 @@ import re
 import sys
 import threading
 import time
-from typing import List, Dict, Any, Optional, Tuple, Mapping
+from typing import Callable, List, Dict, Any, Optional, Tuple, Mapping
 from dataclasses import dataclass, replace
 
 from config import get_config
@@ -499,10 +499,17 @@ class DocumentRetriever:
         self,
         query: str,
         top_k: Optional[int] = None,
-        filters: Optional[Dict[str, Any]] = None
+        filters: Optional[Dict[str, Any]] = None,
+        min_score: Optional[float] = None,
     ) -> Tuple[List[SearchResult], Dict[str, Any]]:
         """
         Search using the backend LanceDB parent-child engine.
+
+        Args:
+            min_score: Leave out results with a lower relevance score. Only an
+                explicit value counts, not the configured similarity threshold:
+                documents found by their words can have a low vector similarity.
+                Documents that have the reference number asked for always stay.
 
         Returns:
             Tuple of (results, diagnostics)
@@ -531,14 +538,15 @@ class DocumentRetriever:
             semantic_candidate_pool=getattr(self.config.retrieval, "lancedb_semantic_candidate_pool", None),
             semantic_pool_floor=getattr(self.config.retrieval, "lancedb_semantic_pool_floor", 100),
             semantic_pool_cap=getattr(self.config.retrieval, "lancedb_semantic_pool_cap", 1000),
-            filters=filters
+            filters=filters,
+            min_score=min_score,
         )
 
         # 3. Convert to SearchResult objects
         results = []
         for i, row in enumerate(raw_results, 1):
             relevance_score = max(0.0, min(1.0, 1.0 - row["distance"]))
-
+            reference_match = row.get("reference_match", 0)
             results.append(SearchResult(
                 chunk_id=row["chunk_id"],
                 document_id=row["document_id"],
@@ -547,7 +555,8 @@ class DocumentRetriever:
                 source_uri=row["source_uri"],
                 distance=row["distance"],
                 relevance_score=relevance_score,
-                rank_score=relevance_score,
+                # Above every other result, also when results are grouped by file
+                rank_score=relevance_score + reference_match,
                 metadata=row.get("metadata"),
                 document_type=row.get("metadata", {}).get("type")
             ))
@@ -1067,11 +1076,9 @@ class DocumentRetriever:
             List of SearchResult objects
         """
         if self._should_use_lancedb(source):
-            # Note: We intentionally ignore min_score / similarity_threshold in the LanceDB path.
-            # LanceDB parent-child search utilizes FTS-staged parent retrieval, which means relevant
-            # documents can have low or negative vector similarity scores in their child chunks.
-            # Applying a similarity threshold would filter out valid FTS-selected results.
-            results, _ = self.search_lancedb_parent_child(query, top_k, filters)
+            # Note: the configured similarity_threshold is not used here; see
+            # search_lancedb_parent_child(). A min_score that was asked for is.
+            results, _ = self.search_lancedb_parent_child(query, top_k, filters, min_score=min_score)
             return results
 
         # Use config defaults if not specified
@@ -1348,7 +1355,8 @@ class DocumentRetriever:
         top_k: Optional[int] = None,
         use_hybrid: bool = False,
         source: str = "lancedb",
-        filters: Optional[Dict[str, Any]] = None
+        filters: Optional[Dict[str, Any]] = None,
+        result_filter: Optional[Callable[[List[SearchResult]], List[SearchResult]]] = None,
     ) -> str:
         """
         Get concatenated context from search results for RAG.
@@ -1361,6 +1369,7 @@ class DocumentRetriever:
             filters: Optional filters, including the access-control keys
                 (excluded_document_ids / allowed_namespaces) the API layer
                 injects for visibility and collection grants
+            result_filter: Optional last check of the results
 
         Returns:
             Concatenated context string
@@ -1369,6 +1378,8 @@ class DocumentRetriever:
             results = self.search_hybrid(query, top_k, filters=filters, source=source)
         else:
             results = self.search(query, top_k, filters=filters, source=source)
+        if result_filter is not None:
+            results = result_filter(results)
 
         if not results:
             return ""

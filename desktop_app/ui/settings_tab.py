@@ -286,7 +286,7 @@ class SettingsTab(QWidget):
 
         # Toggle
         self._analytics_checkbox = QCheckBox(
-            "Help improve PGVectorRAGIndexer by sharing anonymous usage data"
+            "Help improve RagVault by sharing anonymous usage data"
         )
         from desktop_app.utils import app_config
         self._analytics_checkbox.setChecked(app_config.get("analytics_enabled", False))

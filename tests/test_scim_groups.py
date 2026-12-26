@@ -409,12 +409,10 @@ class TestGroupMembership:
         ]}]
 
         with patch("scim.get_scim_group", return_value=self._mock_group()), \
-             patch("users.change_role") as mock_change:
+             patch("users.change_roles") as mock_change:
             result = apply_group_membership("g1", ops)
 
-        assert mock_change.call_count == 2
-        mock_change.assert_any_call("u1", "admin")
-        mock_change.assert_any_call("u2", "admin")
+        mock_change.assert_called_once_with({"u1": "admin", "u2": "admin"})
 
     def test_remove_members(self):
         from scim import apply_group_membership, SCIM_DEFAULT_ROLE
@@ -422,10 +420,10 @@ class TestGroupMembership:
         ops = [{"op": "remove", "path": "members", "value": [{"value": "u1"}]}]
 
         with patch("scim.get_scim_group", return_value=self._mock_group()), \
-             patch("users.change_role") as mock_change:
+             patch("users.change_roles") as mock_change:
             apply_group_membership("g1", ops)
 
-        mock_change.assert_called_once_with("u1", SCIM_DEFAULT_ROLE)
+        mock_change.assert_called_once_with({"u1": SCIM_DEFAULT_ROLE})
 
     def test_replace_members(self):
         from scim import apply_group_membership
@@ -433,10 +431,10 @@ class TestGroupMembership:
         ops = [{"op": "replace", "path": "members", "value": [{"value": "u3"}]}]
 
         with patch("scim.get_scim_group", return_value=self._mock_group()), \
-             patch("users.change_role") as mock_change:
+             patch("users.change_roles") as mock_change:
             apply_group_membership("g1", ops)
 
-        mock_change.assert_called_once_with("u3", "admin")
+        mock_change.assert_called_once_with({"u3": "admin"})
 
     def test_update_display_name(self):
         from scim import apply_group_membership
@@ -465,11 +463,11 @@ class TestGroupMembership:
         ]
 
         with patch("scim.get_scim_group", return_value=self._mock_group()), \
-             patch("users.change_role") as mock_change, \
+             patch("users.change_roles") as mock_change, \
              patch("scim.update_scim_group", return_value=self._mock_group()) as mock_update:
             apply_group_membership("g1", ops)
 
-        mock_change.assert_called_once_with("u1", "admin")
+        mock_change.assert_called_once_with({"u1": "admin"})
         mock_update.assert_called_once_with("g1", display_name="New Name")
 
 
@@ -579,10 +577,10 @@ class TestGroupEdgeCases:
         ops = [{"op": "add", "path": "members", "value": [{"value": "u1"}]}]
 
         with patch("scim.get_scim_group", return_value=group), \
-             patch("users.change_role") as mock_change:
+             patch("users.change_roles") as mock_change:
             apply_group_membership("g1", ops)
 
-        mock_change.assert_called_once_with("u1", "admin")
+        mock_change.assert_called_once_with({"u1": "admin"})
 
     def test_remove_members_empty_value(self):
         """Remove with no value list should not crash."""
@@ -593,7 +591,7 @@ class TestGroupEdgeCases:
         ops = [{"op": "remove", "path": "members"}]
 
         with patch("scim.get_scim_group", return_value=group), \
-             patch("users.change_role") as mock_change:
+             patch("users.change_roles") as mock_change:
             apply_group_membership("g1", ops)
 
         mock_change.assert_not_called()

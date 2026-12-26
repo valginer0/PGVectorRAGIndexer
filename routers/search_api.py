@@ -186,6 +186,18 @@ def _apply_access_filters(key_record: Optional[dict], base_filters: Optional[Dic
     return effective_filters or None
 
 
+def _drop_hidden_results(results: list, key_record: Optional[dict]) -> list:
+    """Check the results of LanceDB again, which doesn't store who may see a document.
+
+    A private document can have been added or restored, or a shared one made
+    private or deleted, after the exclusion list was made. PostgreSQL always knows first.
+    """
+    from document_visibility import visible_document_ids
+
+    visible = visible_document_ids({result.document_id for result in results}, key_record)
+    return [result for result in results if result.document_id in visible]
+
+
 @search_router.post("/search", response_model=SearchResponse, responses={401: {"model": APIErrorResponse}})
 async def search_documents(
     request: SearchRequest,
@@ -263,7 +275,8 @@ async def search_documents(
             results, retrieval_diagnostics = ret.search_lancedb_parent_child(
                 query=request.query,
                 top_k=search_top_k,
-                filters=effective_filters
+                filters=effective_filters,
+                min_score=request.min_score,
             )
         elif request.use_hybrid:
             if request.hybrid_mode == HYBRID_MODE_LEXICAL_FUSION_V0:
@@ -306,6 +319,9 @@ async def search_documents(
                 min_score=request.min_score,
                 source=request.source,
             )
+
+        if using_lancedb:
+            results = _drop_hidden_results(results, key_record)
 
         diagnostics = dict(retrieval_diagnostics) if retrieval_diagnostics else None
 
@@ -530,14 +546,14 @@ async def list_encrypted_pdfs(
 
 
 def _tree_read_filters(key_record: Optional[dict], source: str):
-    """Visibility filters for tree reads: SQL clause for Postgres, hidden-id
-    exclusion list for LanceDB (which has no visibility columns)."""
-    from document_visibility import (
-        visibility_clause_for_key_record,
-        search_exclusions_for_key_record,
-    )
+    """Visibility filters for tree reads: SQL clause for Postgres, a check of the
+    listed ids for LanceDB (which has no visibility columns)."""
+    from document_visibility import visibility_clause_for_key_record, visible_document_ids
+
     visibility = visibility_clause_for_key_record(key_record)
-    hidden_ids = search_exclusions_for_key_record(key_record) if source == "lancedb" else None
+    hidden_ids = (
+        (lambda ids: ids - visible_document_ids(ids, key_record)) if source == "lancedb" else None
+    )
     return visibility, hidden_ids
 
 
@@ -720,6 +736,7 @@ async def get_context(
         context = ret.get_context(
             query, top_k=top_k, use_hybrid=use_hybrid, source=source,
             filters=access_filters,
+            result_filter=lambda results: _drop_hidden_results(results, key_record),
         )
         return {"query": query, "context": context, "chunks_used": top_k}
     except LanceDBNotReadyError as e:
@@ -931,8 +948,11 @@ async def export_documents(request: ExportRequest):
         )
 
 
-@search_router.post("/documents/restore", tags=["Documents"], dependencies=[Depends(require_admin)])
-async def restore_documents(request: RestoreRequest):
+@search_router.post("/documents/restore", tags=["Documents"])
+async def restore_documents(
+    request: RestoreRequest,
+    key_record: Optional[dict] = Depends(require_admin),
+):
     """Restore documents from a backup.
 
     Admin only (symmetric with /documents/export): restore overwrites
@@ -940,87 +960,38 @@ async def restore_documents(request: RestoreRequest):
     embeddings — including other users' private documents — so it must not
     be exposed to regular users.
 
-    Note: if the LanceDB dual-write fails mid-restore, the compensating
-    rollback deletes the restored documents entirely (to keep the two stores
-    count-consistent) — including any pre-existing version a restore had
-    overwritten. Re-run the restore after fixing the failure.
+    See document_restore.restore_backup() for owners, visibility and failures.
     """
-    return await run_in_indexing_worker(holding_index_write_lock(_restore_documents), request)
+    return await run_in_indexing_worker(
+        holding_index_write_lock(_restore_documents), request, key_record
+    )
 
 
-def _restore_documents(request: RestoreRequest):
+def _restore_documents(request: RestoreRequest, key_record: Optional[dict] = None):
     """Synchronous body of /documents/restore (runs on the indexing worker)."""
+    from config import get_config
+    from document_restore import InvalidBackupError, restore_backup
+    from retriever_v2 import begin_lancedb_mutation, end_lancedb_mutation
     try:
-        db_manager = get_db_manager()
-        repo = DocumentRepository(db_manager)
-        from config import get_config
         config = get_config()
-        mutation_active = bool(getattr(config.retrieval, "lancedb_enabled", False))
-        if mutation_active:
-            from retriever_v2 import begin_lancedb_mutation
+        lancedb_enabled = bool(getattr(config.retrieval, "lancedb_enabled", False))
+        # One mutation for all documents, so that searches keep working in between.
+        if lancedb_enabled:
             begin_lancedb_mutation()
         try:
-            chunks_restored = repo.restore_documents(request.backup_data)
-
-            # Dual-restore to LanceDB if enabled
-            if getattr(config.retrieval, "lancedb_enabled", False):
-                from services import get_lancedb_adapter
-                adapter = get_lancedb_adapter()
-
-                # Group chunks by document_id
-                docs_chunks = {}
-                docs_meta = {}
-                docs_uri = {}
-
-                for chunk in request.backup_data:
-                    doc_id = chunk["document_id"]
-                    if doc_id not in docs_chunks:
-                        docs_chunks[doc_id] = []
-                        docs_meta[doc_id] = chunk.get("metadata") or {}
-                        docs_uri[doc_id] = chunk["source_uri"]
-
-                    docs_chunks[doc_id].append((
-                        chunk["chunk_index"],
-                        chunk["text_content"],
-                        chunk["embedding"],
-                        chunk.get("metadata") or {}
-                    ))
-
-                for doc_id, c_list in docs_chunks.items():
-                    c_list.sort(key=lambda x: x[0])
-                    aggregated_text = "\n\n".join(x[1] for x in c_list)
-                    adapter.upsert_document(
-                        document_id=doc_id,
-                        source_uri=docs_uri[doc_id],
-                        chunks=c_list,
-                        aggregated_text=aggregated_text,
-                        doc_metadata=docs_meta[doc_id]
-                    )
-
-            # Invalidate readiness cache on successful restore
-            from retriever_v2 import invalidate_lancedb_cache
-            invalidate_lancedb_cache()
-        except Exception as e:
-            logger.error(f"Failed to restore documents to LanceDB-backed stores: {e}. Rolling back PostgreSQL if needed...", exc_info=True)
-            from retriever_v2 import distrust_lancedb_index
-            distrust_lancedb_index()
-            try:
-                doc_ids = set(chunk["document_id"] for chunk in request.backup_data)
-                for doc_id in doc_ids:
-                    repo.delete_document(doc_id)
-            except Exception as rollback_err:
-                logger.critical(f"PostgreSQL rollback restore delete failed: {rollback_err}", exc_info=True)
-            raise
+            result = restore_backup(
+                DocumentRepository(get_db_manager()),
+                request.backup_data,
+                key_record=key_record,
+                lancedb_enabled=lancedb_enabled,
+                dimension=config.embedding.dimension,
+            )
         finally:
-            if mutation_active:
-                from retriever_v2 import end_lancedb_mutation
+            if lancedb_enabled:
                 end_lancedb_mutation()
-
-        return {
-            "status": "success",
-            "chunks_restored": chunks_restored,
-            "document_count": len(set(chunk['document_id'] for chunk in request.backup_data))
-        }
+        return {"status": "success", **result}
+    except InvalidBackupError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to restore documents: {e}")
         raise HTTPException(

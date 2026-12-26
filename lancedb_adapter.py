@@ -9,12 +9,14 @@ import logging
 import math
 import os
 import json
+import re
 import uuid
 import xxhash
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple, Sequence, Iterable
 import pyarrow as pa
 import lancedb
+from lancedb.query import PhraseQuery
 from filelock import FileLock
 
 logger = logging.getLogger(__name__)
@@ -46,6 +48,51 @@ def auto_semantic_pool(
     if chunk_count <= 0:
         return floor
     return max(floor, min(cap, round(math.sqrt(chunk_count))))
+
+
+# A reference number, such as RW-2026-0203, 12/345678 or INV20260203
+_REFERENCE_CANDIDATE = re.compile(r"[A-Za-z0-9]+(?:[-_./][A-Za-z0-9]+)*")
+# Among other words, a reference decides the order only if so few documents have it
+MAX_DOCUMENTS_PER_REFERENCE = 3
+# How many documents to check for a reference in their text
+REFERENCE_TEXT_CANDIDATES = 100
+
+
+def find_references(query_text: str) -> Tuple[List[List[str]], bool]:
+    """Find the reference numbers in a query.
+
+    A reference has at least four digits, and also letters or separators, or at
+    least five digits alone. That leaves out years (2026) and names such as EV6
+    or COVID-19.
+
+    Returns:
+        The references, each as its lower-case parts (["rw", "2026", "0203"]),
+        and whether the query holds nothing else.
+    """
+    tokens = _REFERENCE_CANDIDATE.findall(query_text)
+    references = [
+        re.split(r"[-_./]", token.lower())
+        for token in tokens
+        if sum(char.isdigit() for char in token) >= (5 if token.isdigit() else 4)
+    ]
+    return references, bool(references) and len(references) == len(tokens)
+
+
+def contains_reference(text: str, parts: List[str]) -> bool:
+    """Whether the text has the whole reference, with any separators in it.
+
+    RW-2026-0203-4 and RW-2026-0203_04 are other references than RW-2026-0203.
+    But a date can follow, as in RW-2026-0203-2026-01-05, and so can words and a
+    single digit after an underscore, as in a copy of a file.
+    """
+    pattern = r"[-_./\s]{0,2}".join(re.escape(part) for part in parts)
+    return re.search(
+        rf"(?<![a-z0-9]){pattern}(?![a-z0-9])"
+        # No further number, unless it starts a date: 2026-01 or 20260105
+        r"(?:(?![-/][0-9]|_[0-9]{2}|\.[0-9]+(?![a-z0-9]))"
+        r"|(?=[-_./](?:19|20)[0-9]{2}[-_./]?[0-9]{2}))",
+        text.lower(),
+    ) is not None
 
 
 def generate_chunk_id(document_id: str, chunk_index: int) -> int:
@@ -418,6 +465,54 @@ class BackendLanceDBAdapter:
             logger.info(f"Bulk deleted {deleted_count} documents matching filters from LanceDB.")
             return deleted_count
 
+    def _documents_with_references(
+        self, references: List[List[str]], filters: Optional[Dict[str, Any]]
+    ) -> Dict[str, int]:
+        """Documents that have every reference in the path (2) or the text (1).
+
+        ``filters`` apply here as
+        everywhere: they also hide documents the caller may not see.
+        """
+        parents = self.db.open_table(PARENT_TABLE)
+        base_filter = self._build_lancedb_filter_clause(filters) if filters else None
+        in_path: Dict[str, None] = {}
+        matches: Optional[set] = None
+        for parts in references:
+            # Narrowed down in the database, then checked exactly.
+            like = f"lower(source_uri) LIKE '%{'%'.join(parts)}%'"
+            rows = (
+                parents.search()
+                .where(f"{base_filter} AND {like}" if base_filter else like)
+                .select(["document_id", "source_uri"])
+                .to_arrow().to_pylist()
+            )
+            path_ids = [
+                row["document_id"] for row in rows if contains_reference(row["source_uri"], parts)
+            ]
+            in_path.update(dict.fromkeys(path_ids))
+
+            try:
+                text_search = parents.search(
+                    PhraseQuery(" ".join(parts), "aggregated_text"), query_type="fts"
+                )
+                if base_filter:
+                    text_search = text_search.where(base_filter, prefilter=True)
+                rows = (
+                    text_search.select(["document_id", "aggregated_text"])
+                    .limit(REFERENCE_TEXT_CANDIDATES).to_arrow().to_pylist()
+                )
+            except Exception as e:
+                # For example an index without word positions. The ordinary search
+                # must still answer.
+                logger.warning("Could not look up a reference number in the text: %s", e)
+                rows = []
+            found = set(path_ids) | {
+                row["document_id"] for row in rows
+                if contains_reference(row["aggregated_text"], parts)
+            }
+            matches = found if matches is None else matches & found
+        return {doc_id: 2 if doc_id in in_path else 1 for doc_id in matches or ()}
+
     def search_parent_child(
         self,
         query_text: str,
@@ -428,7 +523,8 @@ class BackendLanceDBAdapter:
         semantic_candidate_pool: Optional[int] = None,
         semantic_pool_floor: int = SEMANTIC_POOL_FLOOR_DEFAULT,
         semantic_pool_cap: int = SEMANTIC_POOL_CAP_DEFAULT,
-        filters: Optional[Dict[str, Any]] = None
+        filters: Optional[Dict[str, Any]] = None,
+        min_score: Optional[float] = None,
     ) -> List[Dict[str, Any]]:
         """
         Perform a parent-stratified child chunk vector retrieval with parallel hybrid parent selection.
@@ -436,8 +532,12 @@ class BackendLanceDBAdapter:
         1. FTS search on parent aggregated text (lexical path).
         2. Global vector search on chunk embeddings to select candidate parent documents (semantic path).
         3. Fuse lexical and semantic parent candidates using Reciprocal Rank Fusion (RRF).
+           Documents that have the reference number asked for come before all others.
         4. Local vector search per qualified parent, capped to MAX_CHUNKS_PER_PARENT.
         5. Interleave and sort results.
+
+        ``min_score`` leaves out chunks with a lower similarity before the results
+        are cut to ``child_limit``, except in documents with the reference number.
         """
         parents = self.db.open_table(PARENT_TABLE)
         chunks = self.db.open_table(CHUNK_TABLE)
@@ -492,7 +592,19 @@ class BackendLanceDBAdapter:
                 vector_rank_counter += 1
                 
         # 3. Hybrid Fusion: Merge FTS and Vector parent candidate lists using RRF
-        all_parent_ids = set(fts_parent_ranks.keys()) | set(vector_parent_ranks.keys())
+        # A reference number is split into words by the lexical path and means
+        # nothing to the semantic path, so documents that have all of it are looked
+        # up separately and placed first.
+        reference_matches: Dict[str, int] = {}
+        references, only_references = find_references(query_text)
+        if references:
+            reference_matches = self._documents_with_references(references, filters)
+            if not only_references and len(reference_matches) > MAX_DOCUMENTS_PER_REFERENCE:
+                reference_matches = {}
+
+        all_parent_ids = (
+            set(fts_parent_ranks.keys()) | set(vector_parent_ranks.keys()) | set(reference_matches)
+        )
         if not all_parent_ids:
             return []
             
@@ -508,11 +620,16 @@ class BackendLanceDBAdapter:
             
         # Sort parents by unified RRF score descending
         parent_scores.sort(key=lambda x: -x[1])
-        selected_parents = parent_scores[:parent_limit]
+        with_reference = sorted(
+            (p for p in parent_scores if p[0] in reference_matches),
+            key=lambda p: (-reference_matches[p[0]], -p[1], p[0]),
+        )[:parent_limit]
+        others = [p for p in parent_scores if p[0] not in reference_matches]
+        selected_parents = others[:parent_limit - len(with_reference)]
         
         # Apply child_parent_spill_ratio to filter the fused RRF scores
-        top_rrf = selected_parents[0][1]
-        allowed_parents = [
+        top_rrf = selected_parents[0][1] if selected_parents else 0.0
+        allowed_parents = with_reference + [
             p for p in selected_parents
             if p[1] >= top_rrf * child_parent_spill_ratio
         ]
@@ -540,6 +657,13 @@ class BackendLanceDBAdapter:
             per_parent_rows = chunk_search.limit(limit_val).to_arrow().to_pylist()
             stratified_rows.extend(per_parent_rows)
             
+        if min_score is not None:
+            stratified_rows = [
+                row for row in stratified_rows
+                if row["document_id"] in reference_matches
+                or max(0.0, 1.0 - float(row.get("_distance", 1.0))) >= min_score
+            ]
+
         # 5. Sort aggregated chunks: precision-first (first by parent_rank, then by vector distance)
         stratified_rows.sort(
             key=lambda row: (
@@ -568,7 +692,8 @@ class BackendLanceDBAdapter:
                 "source_uri": str(row["source_uri"]),
                 "distance": float(row.get("_distance", 1.0)),
                 "metadata": metadata,
-                "parent_rank": parent_ranks.get(row["document_id"])
+                "parent_rank": parent_ranks.get(row["document_id"]),
+                "reference_match": reference_matches.get(row["document_id"], 0),
             })
             
         return formatted_results
@@ -694,7 +819,7 @@ class BackendLanceDBAdapter:
 
         return " AND ".join(clauses) if clauses else None
 
-    def rebuild_fts_index(self, parent_only: bool = False) -> None:
+    def rebuild_fts_index(self, parent_only: bool = False) -> bool:
         """
         Rebuild FTS index on parent and optionally chunk tables.
         
@@ -703,13 +828,17 @@ class BackendLanceDBAdapter:
         searchable until rebuild_fts_index() or optimize_vector_index() is run.
         Rebuilding the parent index only is fast and suitable for single document
         or batch indexing freshness.
+
+        Returns False if a rebuild failed. Keyword search then misses new documents.
         """
+        succeeded = True
         with self.write_lock:
             logger.info("Rebuilding FTS index on LanceDB parent table...")
             try:
                 self.db.open_table(PARENT_TABLE).create_fts_index("aggregated_text", replace=True, with_position=True)
             except Exception as e:
                 logger.warning(f"Failed to rebuild FTS index on parent table: {e}")
+                succeeded = False
 
             if not parent_only:
                 logger.info("Rebuilding FTS index on LanceDB chunk table...")
@@ -717,11 +846,15 @@ class BackendLanceDBAdapter:
                     self.db.open_table(CHUNK_TABLE).create_fts_index("text_content", replace=True, with_position=True)
                 except Exception as e:
                     logger.warning(f"Failed to rebuild FTS index on chunk table: {e}")
+                    succeeded = False
+        return succeeded
 
-    def optimize_vector_index(self) -> None:
+    def optimize_vector_index(self) -> bool:
         """
         Compact files and optimize tables to reclaim space and improve performance.
         Also explicitly rebuilds the FTS indexes to refresh search freshness.
+
+        Returns False if an FTS index could not be rebuilt.
         """
         with self.write_lock:
             logger.info("Optimizing LanceDB parent table...")
@@ -741,7 +874,7 @@ class BackendLanceDBAdapter:
                 logger.warning(f"Chunk table optimization failed: {e}")
 
         # Explicitly rebuild FTS indexes to restore query freshness
-        self.rebuild_fts_index()
+        return self.rebuild_fts_index()
 
     def get_statistics(self) -> Dict[str, Any]:
         """Get statistics of the LanceDB index."""

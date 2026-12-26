@@ -62,8 +62,8 @@ All endpoints require `Authorization: Bearer <SCIM_BEARER_TOKEN>`.
 
 | SCIM Attribute | PGVectorRAGIndexer Field | Notes |
 |---------------|-------------------------|-------|
-| `userName` | `email` | Primary identifier |
-| `emails[0].value` | `email` | Takes priority over userName if present |
+| `userName` | `scim_user_name` | Primary identifier. Also stored as `email` if no `emails` are sent |
+| `emails[0].value` | `email` | The primary email address; may differ from `userName` |
 | `displayName` | `display_name` | |
 | `active` | `is_active` | DELETE sets this to false |
 | Custom extension: `role` | `role` | See custom schema below |
@@ -121,7 +121,7 @@ If no role extension is provided, the user gets `SCIM_DEFAULT_ROLE` (default: `"
    - Update User Attributes
    - Deactivate Users
 7. **Attribute Mapping**:
-   - `userName` → user email
+   - `userName` → sign-in name
    - `displayName` → user display name
    - For role mapping, add custom attribute:
      - SCIM attribute: `urn:ietf:params:scim:schemas:extension:pgvector:2.0:User.role`

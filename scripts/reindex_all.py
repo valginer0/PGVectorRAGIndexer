@@ -14,7 +14,11 @@ Usage:
 import argparse
 import logging
 import sys
+from pathlib import Path
 from typing import List
+
+# The modules are in the project folder, not in scripts/
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from database import get_db_manager, DocumentRepository
 from indexer_v2 import DocumentIndexer

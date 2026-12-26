@@ -8,6 +8,14 @@ Get up and running in 5 minutes!
 
 ## 🆕 What's New in v2.17.4
 
+- **Restore Works Again**: **Undo Last Delete** and **Restore from Backup File** bring documents back, with their owner and visibility. In v2.17.4 they failed. Backups made with older versions can be restored too.
+- **Automatic User Creation (SCIM)**: Okta and Microsoft Entra can create and deactivate users again.
+- **The Activity Log Says Who**: Changes to a document's visibility, to users and to collection access name the person who made them.
+- **Better Search**: Searching for a reference number, such as `RW-2026-0203`, puts the files with exactly that number first, and **Min Score** now has an effect. Update the desktop apps together with the server.
+- **Private Files Are Marked**: The Documents tab shows a lock on them.
+
+### Recent Fixes (v2.17.4)
+
 - **Automatic Index Repair After Database Updates**: RagVault now notices when an update of the database image changed how text is sorted, which could make later changes unreliable. At the first start it makes a backup and rebuilds the affected indexes. On a large library that start can take a few minutes. If you run your own PostgreSQL server, see [`BACKUP_GUIDE.md`](BACKUP_GUIDE.md).
 
 ### Recent Fixes (v2.17.3)

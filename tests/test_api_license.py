@@ -184,7 +184,7 @@ async def test_get_server_license_keys_endpoint(client):
     with patch("server_settings_store.get_server_license_keys") as mock_get_keys, \
          patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])):
         
-        valid_key = _make_key(secret=TEST_SECRET, extra_claims={"kid": "k1", "org_name": "Valid Org"})
+        valid_key = _make_key(secret=TEST_SECRET, extra_claims={"kid": "k1", "org": "Valid Org"})
         expired_key = _make_expired_key(secret=TEST_SECRET) # kid is usually test-key-id or missing, let's just assert status
         # Re-pack expired key to have specific kid and org_name if needed, or just let it use defaults
         

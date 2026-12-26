@@ -63,10 +63,10 @@ class TestGetTreeChildren:
         now = datetime(2026, 2, 10, 12, 0, 0, tzinfo=timezone.utc)
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = [
-            ("docs/report.pdf", "doc-1", 3, now, now),
-            ("docs/notes.txt", "doc-2", 1, now, now),
-            ("images/photo.jpg", "doc-3", 1, now, now),
-            ("readme.md", "doc-4", 1, now, now),
+            ("docs/report.pdf", "doc-1", 3, now, now, False),
+            ("docs/notes.txt", "doc-2", 1, now, now, False),
+            ("images/photo.jpg", "doc-3", 1, now, now, False),
+            ("readme.md", "doc-4", 1, now, now, False),
         ]
         mock_conn.return_value.__enter__.return_value.cursor.return_value = mock_cur
 
@@ -87,8 +87,8 @@ class TestGetTreeChildren:
         now = datetime(2026, 2, 10, 12, 0, 0, tzinfo=timezone.utc)
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = [
-            ("docs/report.pdf", "doc-1", 3, now, now),
-            ("docs/sub/deep.txt", "doc-5", 1, now, now),
+            ("docs/report.pdf", "doc-1", 3, now, now, False),
+            ("docs/sub/deep.txt", "doc-5", 1, now, now, False),
         ]
         mock_conn.return_value.__enter__.return_value.cursor.return_value = mock_cur
 
@@ -108,9 +108,9 @@ class TestGetTreeChildren:
         now = datetime(2026, 2, 10, 12, 0, 0, tzinfo=timezone.utc)
         mock_cur = MagicMock()
         mock_cur.fetchall.return_value = [
-            ("a.txt", "d1", 1, now, now),
-            ("b.txt", "d2", 1, now, now),
-            ("c.txt", "d3", 1, now, now),
+            ("a.txt", "d1", 1, now, now, False),
+            ("b.txt", "d2", 1, now, now, False),
+            ("c.txt", "d3", 1, now, now, False),
         ]
         mock_conn.return_value.__enter__.return_value.cursor.return_value = mock_cur
 

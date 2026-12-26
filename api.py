@@ -395,6 +395,7 @@ from routers.monitoring_api import monitoring_router
 from routers.path_mapping_api import path_mapping_router
 from routers.visibility_api import visibility_router
 from routers.scim_api import scim_router
+from scim import SCIM_SCHEMA_ERROR
 
 app.include_router(system_app_router)
 v1_router.include_router(system_v1_router)
@@ -477,6 +478,12 @@ app.include_router(v1_router)  # backward compat: old unversioned paths
 async def http_exception_handler(request, exc):
     """Handle FastAPI/Starlette HTTPExceptions by flattening structured details."""
     detail = exc.detail
+    if isinstance(detail, dict) and SCIM_SCHEMA_ERROR in (detail.get("schemas") or []):
+        # Identity providers expect the error format of RFC 7644, section 3.12.
+        return JSONResponse(
+            status_code=exc.status_code, content=detail, media_type="application/scim+json"
+        )
+
     error_code = "GENERIC_HTTP_ERROR"
     message = str(detail)
     details = None

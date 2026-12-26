@@ -421,7 +421,8 @@ class DocumentRepository:
     def insert_chunks(
         self,
         chunks: List[Tuple[str, int, str, str, List[float], Optional[Dict[str, Any]]]],
-        batch_size: int = 100
+        batch_size: int = 100,
+        access: Optional[Tuple[Optional[str], str]] = None,
     ) -> int:
         """
         Insert document chunks into database.
@@ -429,13 +430,18 @@ class DocumentRepository:
         Args:
             chunks: List of (document_id, chunk_index, text, source_uri, embedding, metadata)
             batch_size: Batch size for insertion
+            access: Optional (owner_id, visibility), stored in the same
+                transaction, so that a private document is never visible to others
             
         Returns:
             Number of chunks inserted
         """
-        self.db.execute_many(
-            self._INSERT_CHUNKS_SQL, self._chunk_rows(chunks), page_size=batch_size
-        )
+        if access is None:
+            sql, rows = self._INSERT_CHUNKS_SQL, self._chunk_rows(chunks)
+        else:
+            sql = self._INSERT_CHUNKS_WITH_ACCESS_SQL
+            rows = [row + tuple(access) for row in self._chunk_rows(chunks)]
+        self.db.execute_many(sql, rows, page_size=batch_size)
         logger.info(f"Inserted {len(chunks)} chunks into database")
         self._analyze_after_insert()
         return len(chunks)
@@ -445,6 +451,8 @@ class DocumentRepository:
         document_id: str,
         chunks: List[Tuple[str, int, str, str, List[float], Optional[Dict[str, Any]]]],
         batch_size: int = 100,
+        access: Optional[Tuple[Optional[str], str]] = None,
+        quarantine: Optional[Tuple[Any, Optional[str]]] = None,
     ) -> int:
         """
         Replace all chunks of a document in ONE transaction.
@@ -460,6 +468,8 @@ class DocumentRepository:
             document_id: Document identifier
             chunks: New chunks, in the insert_chunks() tuple format
             batch_size: Batch size for insertion
+            access: Optional new (owner_id, visibility)
+            quarantine: Optional (quarantined_at, reason) to put back
 
         Returns:
             Number of chunks inserted
@@ -474,30 +484,66 @@ class DocumentRepository:
                 # Deleted while its new version was being prepared. Storing it now
                 # would bring it back, without its owner and as a shared document.
                 raise QueryError(f"Document {document_id} no longer exists; not replaced")
-            owner_id = next((owner for owner, _ in old_rows if owner), None)
-            is_private = any(visibility == 'private' for _, visibility in old_rows)
-            access = (owner_id, 'private' if is_private else 'shared')
+            if access is None:
+                access = self._combined_access(old_rows)
             execute_values(
                 cursor,
-                """
-                INSERT INTO document_chunks
-                (document_id, chunk_index, text_content, source_uri, embedding, metadata,
-                 owner_id, visibility)
-                VALUES %s
-                """,
-                [row + access for row in self._chunk_rows(chunks)],
+                self._INSERT_CHUNKS_WITH_ACCESS_SQL,
+                [row + tuple(access) for row in self._chunk_rows(chunks)],
                 page_size=batch_size,
             )
+            if quarantine is not None:
+                cursor.execute(
+                    "UPDATE document_chunks SET quarantined_at = %s, quarantine_reason = %s "
+                    "WHERE document_id = %s",
+                    (*quarantine, document_id),
+                )
         logger.info(
             f"Replaced document {document_id}: {len(old_rows)} old chunks, {len(chunks)} new chunks"
         )
         self._analyze_after_insert()
         return len(chunks)
 
+    @staticmethod
+    def _combined_access(rows) -> Tuple[Optional[str], str]:
+        """One (owner_id, visibility) for the chunks of a document. Private wins."""
+        owner_id = next((owner for owner, _ in rows if owner), None)
+        is_private = any(visibility == 'private' for _, visibility in rows)
+        return owner_id, 'private' if is_private else 'shared'
+
+    def get_document_state(self, document_id: str) -> Optional[Dict[str, Any]]:
+        """What a document has besides its content, to put it back after a failure.
+
+        Returns:
+            Its access (owner_id, visibility) and its quarantine (time, reason)
+            or None, as replace_document_chunks() takes them. None if there is no
+            such document.
+        """
+        with self.db.get_cursor() as cursor:
+            cursor.execute(
+                "SELECT owner_id, visibility, quarantined_at, quarantine_reason "
+                "FROM document_chunks WHERE document_id = %s ORDER BY quarantined_at",
+                (document_id,),
+            )
+            rows = cursor.fetchall()
+        if not rows:
+            return None
+        return {
+            "access": self._combined_access([row[:2] for row in rows]),
+            "quarantine": tuple(rows[0][2:]) if rows[0][2] else None,
+        }
+
     # metadata is passed as a JSON string and cast to JSONB by PostgreSQL
     _INSERT_CHUNKS_SQL = """
         INSERT INTO document_chunks 
         (document_id, chunk_index, text_content, source_uri, embedding, metadata)
+        VALUES %s
+        """
+
+    _INSERT_CHUNKS_WITH_ACCESS_SQL = """
+        INSERT INTO document_chunks
+        (document_id, chunk_index, text_content, source_uri, embedding, metadata,
+         owner_id, visibility)
         VALUES %s
         """
 
@@ -1172,6 +1218,9 @@ class DocumentRepository:
     def export_documents(self, filters: Dict[str, Any]) -> List[Dict[str, Any]]:
         """
         Export documents matching filters as JSON (for backup before delete).
+
+        Always whole documents, also if only some of their chunks match:
+        restoring a part of a document would replace the whole of it.
         
         Args:
             filters: Filter criteria (same format as search_similar)
@@ -1223,9 +1272,11 @@ class DocumentRepository:
             source_uri,
             embedding::text as embedding,
             metadata,
-            indexed_at
+            indexed_at,
+            owner_id,
+            visibility
         FROM document_chunks
-        {where_sql}
+        WHERE document_id IN (SELECT document_id FROM document_chunks {where_sql})
         ORDER BY document_id, chunk_index
         """
         
@@ -1244,48 +1295,13 @@ class DocumentRepository:
                     'source_uri': row['source_uri'],
                     'embedding': row['embedding'],
                     'metadata': row['metadata'],
-                    'indexed_at': row['indexed_at'].isoformat() if row['indexed_at'] else None
+                    'indexed_at': row['indexed_at'].isoformat() if row['indexed_at'] else None,
+                    'owner_id': row['owner_id'],
+                    'visibility': row['visibility'],
                 })
             
             logger.info(f"Exported {len(export_data)} chunks matching filters: {filters}")
             return export_data
-    
-    def restore_documents(self, backup_data: List[Dict[str, Any]]) -> int:
-        """
-        Restore documents from backup data.
-        
-        Args:
-            backup_data: List of document chunks from export_documents
-            
-        Returns:
-            Number of chunks restored
-        """
-        if not backup_data:
-            return 0
-        
-        # Prepare data for insertion
-        chunks_to_insert = []
-        for chunk in backup_data:
-            chunks_to_insert.append((
-                chunk['document_id'],
-                chunk['chunk_index'],
-                chunk['text_content'],
-                chunk['source_uri'],
-                chunk['embedding'],  # Already in text format from export
-                json.dumps(chunk['metadata']) if isinstance(chunk['metadata'], dict) else chunk['metadata']
-            ))
-        
-        # Insert chunks
-        query = """
-        INSERT INTO document_chunks 
-        (document_id, chunk_index, text_content, source_uri, embedding, metadata)
-        VALUES %s
-        ON CONFLICT (document_id, chunk_index) DO NOTHING
-        """
-        
-        self.db.execute_many(query, chunks_to_insert, page_size=100)
-        logger.info(f"Restored {len(chunks_to_insert)} chunks from backup")
-        return len(chunks_to_insert)
 
 
 # Global database manager instance

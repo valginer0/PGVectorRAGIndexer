@@ -7,6 +7,7 @@ import sys
 if sys.platform == "darwin":
     pytest.skip("Skipping UI tests on macOS", allow_module_level=True)
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from desktop_app.ui.documents_tab import DocumentsTab
 
@@ -253,3 +254,24 @@ def test_resorting_replaces_entire_rows(qapp, monkeypatch):
         "C:/tmp/alpha.txt": "alpha",
         "C:/tmp/bravo.txt": "bravo",
     }
+
+
+def test_tree_marks_private_files(qapp):
+    from unittest.mock import MagicMock
+    from desktop_app.ui.document_tree_model import COL_NAME, COL_TYPE, DocumentTreeModel
+
+    model = DocumentTreeModel(MagicMock())
+    model._on_children_loaded(True, {"children": [
+        {"name": "a.txt", "path": "a.txt", "type": "file", "private": True},
+        {"name": "b.txt", "path": "b.txt", "type": "file", "private": False},
+        {"name": "c.txt", "path": "c.txt", "type": "file"},  # an older server
+    ]}, model._root)
+
+    def cell(row, column, role=Qt.DisplayRole):
+        return model.data(model.index(row, column), role)
+
+    assert [cell(row, COL_TYPE) for row in range(3)] == ["File (private)", "File", "File"]
+    assert "Private" in cell(0, COL_NAME, Qt.ToolTipRole)
+    assert cell(1, COL_NAME, Qt.ToolTipRole) == "b.txt"
+    icons = [cell(row, COL_NAME, Qt.DecorationRole).cacheKey() for row in range(3)]
+    assert icons[0] != icons[1] == icons[2]

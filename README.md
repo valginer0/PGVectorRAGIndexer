@@ -1,4 +1,4 @@
-# PGVectorRAGIndexer v2.17.4
+# PGVectorRAGIndexer v2.17.5
 ![MCP Compatible](https://img.shields.io/badge/MCP-compatible-blue)
 
 **RagVault** — Self-hosted, privacy-first document search for individuals and organizations. Index PDFs, Word and Excel documents, presentations, text files, web content, and scanned documents. Find information using keywords or natural-language semantic search. Your documents stay on your own infrastructure.
@@ -110,9 +110,9 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ---
 
-## 🋹 What's New in v2.17.4
+## 🋹 What's New in v2.17.5
 
-### 🆕 Latest Fixes (v2.17.4)
+### 🆕 Latest Fixes (v2.17.5)
 
 - **✅ Restore Works Again**: **Undo Last Delete** and **Restore from Backup File** bring documents back, with their owner and visibility. In v2.17.4 they failed. Backups made with older versions can be restored too.
 - **✅ Automatic User Creation (SCIM)**: Okta and Microsoft Entra can create and deactivate users again.
@@ -1045,8 +1045,8 @@ All development is maintained exclusively by PIVARO LLC to ensure code quality a
 
 
 
-**Version**: 2.17.4  
-**Last Updated**: 2026-12-24  
+**Version**: 2.17.5  
+**Last Updated**: 2026-12-26  
 **Status**: Production Ready ✅
 
 

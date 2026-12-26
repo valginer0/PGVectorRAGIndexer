@@ -113,6 +113,53 @@ def log_activity(
         return None
 
 
+def actor_fields(key_record: Any, details: Dict[str, Any]) -> Dict[str, Any]:
+    """The user_id and details arguments that say who made an API request.
+
+    The name is stored next to the id, so that the entry still says who it was
+    after the account is deleted. Without accounts (local mode) there is nobody
+    to name.
+    """
+    if not isinstance(key_record, dict):
+        return {"details": details}
+    user = None
+    try:
+        from users import get_user_by_api_key
+        user = get_user_by_api_key(key_record["id"])
+    except Exception as e:
+        logger.warning("Activity log: could not look up the user of an API key: %s", e)
+    if user:
+        name = user.get("email") or user.get("display_name") or user["id"]
+        return {"user_id": user["id"], "details": {"by": name, **details}}
+    return {"details": {"by": f"API key '{key_record.get('name')}'", **details}}
+
+
+# Details that only callers with the audit.view permission may read: a path can
+# give away what a private document is about.
+_AUDIT_ONLY_DETAILS = ("source_uri", "source_uris")
+
+
+def redact_for_key_record(
+    entries: List[Dict[str, Any]], key_record: Any
+) -> List[Dict[str, Any]]:
+    """Remove document paths unless the caller may view the audit log in full."""
+    if not isinstance(key_record, dict):
+        return entries
+    from users import get_user_by_api_key
+    from role_permissions import has_permission
+
+    user = get_user_by_api_key(key_record["id"])
+    if user and has_permission(user.get("role", ""), "audit.view"):
+        return entries
+    return [
+        {**entry, "details": {
+            key: value for key, value in entry["details"].items()
+            if key not in _AUDIT_ONLY_DETAILS
+        }} if isinstance(entry.get("details"), dict) else entry
+        for entry in entries
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Querying
 # ---------------------------------------------------------------------------
@@ -218,13 +265,19 @@ def export_csv(
     client_id: Optional[str] = None,
     action: Optional[str] = None,
     limit: int = 10000,
+    key_record: Any = None,
 ) -> str:
     """Export activity log entries as a CSV string.
+
+    Args:
+        key_record: The caller; see redact_for_key_record().
 
     Returns:
         CSV-formatted string.
     """
-    entries = get_recent(limit=limit, client_id=client_id, action=action)
+    entries = redact_for_key_record(
+        get_recent(limit=limit, client_id=client_id, action=action), key_record
+    )
     output = io.StringIO()
     writer = csv.DictWriter(
         output,

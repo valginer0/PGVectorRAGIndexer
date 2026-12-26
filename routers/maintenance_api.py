@@ -17,17 +17,21 @@ logger = logging.getLogger(__name__)
 maintenance_router = APIRouter(tags=["Maintenance & Activity"])
 
 
-@maintenance_router.get("/activity", tags=["Activity Log"], dependencies=[Depends(require_team_edition), Depends(require_api_key)])
+@maintenance_router.get("/activity", tags=["Activity Log"], dependencies=[Depends(require_team_edition)])
 async def get_activity_log(
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     client_id: Optional[str] = Query(default=None),
     action: Optional[str] = Query(default=None),
+    key_record: Optional[dict] = Depends(require_api_key),
 ):
     """Query recent activity log entries."""
-    from activity_log import get_recent, get_activity_count
+    from activity_log import get_recent, get_activity_count, redact_for_key_record
     try:
-        entries = get_recent(limit=limit, offset=offset, client_id=client_id, action=action)
+        entries = redact_for_key_record(
+            get_recent(limit=limit, offset=offset, client_id=client_id, action=action),
+            key_record,
+        )
         total = get_activity_count(client_id=client_id, action=action)
         return {"entries": entries, "count": len(entries), "total": total}
     except Exception as e:
@@ -38,10 +42,17 @@ async def get_activity_log(
         )
 
 
-@maintenance_router.post("/activity", tags=["Activity Log"], dependencies=[Depends(require_api_key)])
-async def post_activity(request: Request):
-    """Record an activity log entry."""
-    from activity_log import log_activity
+@maintenance_router.post("/activity", tags=["Activity Log"])
+async def post_activity(
+    request: Request,
+    key_record: Optional[dict] = Depends(require_api_key),
+):
+    """Record an activity log entry.
+
+    With accounts, the entry names the caller; a ``user_id`` in the body is
+    ignored, or anyone could log actions in another user's name.
+    """
+    from activity_log import actor_fields, log_activity
     try:
         body = await request.json()
         action_type = body.get("action")
@@ -50,11 +61,17 @@ async def post_activity(request: Request):
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="action is required",
             )
+        details = body.get("details")
+        if isinstance(key_record, dict):
+            details = dict(details) if isinstance(details, dict) else {}
+            details.pop("by", None)
+            actor = actor_fields(key_record, details)
+        else:
+            actor = {"user_id": body.get("user_id"), "details": details}
         entry_id = log_activity(
             action=action_type,
             client_id=body.get("client_id"),
-            user_id=body.get("user_id"),
-            details=body.get("details"),
+            **actor,
         )
         if entry_id:
             return {"id": entry_id, "ok": True}
@@ -87,16 +104,17 @@ async def get_activity_action_types():
         )
 
 
-@maintenance_router.get("/activity/export", tags=["Activity Log"], dependencies=[Depends(require_team_edition), Depends(require_api_key)])
+@maintenance_router.get("/activity/export", tags=["Activity Log"], dependencies=[Depends(require_team_edition)])
 async def export_activity_csv(
     client_id: Optional[str] = Query(default=None),
     action: Optional[str] = Query(default=None),
     limit: int = Query(default=10000, ge=1, le=100000),
+    key_record: Optional[dict] = Depends(require_api_key),
 ):
     """Export activity log as CSV."""
     from activity_log import export_csv
     try:
-        csv_data = export_csv(client_id=client_id, action=action, limit=limit)
+        csv_data = export_csv(client_id=client_id, action=action, limit=limit, key_record=key_record)
         return Response(
             content=csv_data,
             media_type="text/csv",

@@ -256,7 +256,7 @@ async def get_server_license_keys_endpoint():
             results.append({
                 "kid": kid,
                 "edition": claims.get("edition", "community"),
-                "org_name": claims.get("org_name", ""),
+                "org_name": claims.get("org", ""),
                 "seats": claims.get("seats", 0),
                 "expiry": claims.get("exp"),
                 "status": status_val

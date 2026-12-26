@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from fastapi import HTTPException
 
+import document_restore
 from api_models import SearchRequest, BulkDeleteRequest, RestoreRequest
 from routers import search_api
 from scripts import sync_lancedb
@@ -200,18 +201,27 @@ async def test_restore_api_syncs_with_lancedb(monkeypatch):
         retrieval=SimpleNamespace(
             lancedb_enabled=True,
             lancedb_storage_path="/tmp/test_lancedb"
-        )
+        ),
+        embedding=SimpleNamespace(dimension=2),
     )
     monkeypatch.setattr("config.get_config", lambda: fake_config)
 
     fake_adapter = _FakeAdapter()
+    fake_adapter.rebuild_fts_index = MagicMock()
     monkeypatch.setattr("services.get_lancedb_adapter", lambda: fake_adapter)
 
     class FakeRepo:
-        def restore_documents(self, data):
-            return len(data)
+        def get_document_state(self, document_id):
+            return None
+
+        def insert_chunks(self, chunks, access=None):
+            return len(chunks)
 
     monkeypatch.setattr(search_api, "DocumentRepository", lambda _db: FakeRepo())
+    monkeypatch.setattr(search_api, "get_db_manager", lambda: None)
+    monkeypatch.setattr(
+        "document_restore._load_accounts", lambda _key: document_restore._Accounts(set(), None)
+    )
 
     backup_data = [
         {
@@ -245,6 +255,7 @@ async def test_restore_api_syncs_with_lancedb(monkeypatch):
     ))
 
     assert response["chunks_restored"] == 3
+    fake_adapter.rebuild_fts_index.assert_called_once()
     assert len(fake_adapter.upserts) == 2  # doc-1 and doc-2
 
     # Check doc-1 upsert data

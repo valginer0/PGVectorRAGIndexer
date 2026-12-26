@@ -22,7 +22,7 @@ Configuration via environment variables:
     SCIM_DEFAULT_ROLE   — Default role for provisioned users (default: 'user')
 
 Schema mapping:
-    SCIM userName       → users.email
+    SCIM userName       → users.scim_user_name (and users.email if no emails are sent)
     SCIM displayName    → users.display_name
     SCIM emails[0]      → users.email
     SCIM active         → users.is_active
@@ -91,7 +91,7 @@ def user_to_scim(user: Dict[str, Any], base_url: str = "") -> Dict[str, Any]:
     scim_user: Dict[str, Any] = {
         "schemas": [SCIM_SCHEMA_USER, CUSTOM_SCHEMA_ROLE],
         "id": user["id"],
-        "userName": user.get("email") or "",
+        "userName": user.get("scim_user_name") or user.get("email") or "",
         "displayName": user.get("display_name") or "",
         "active": user.get("is_active", True),
         "emails": [],
@@ -116,6 +116,19 @@ def user_to_scim(user: Dict[str, Any], base_url: str = "") -> Dict[str, Any]:
     return scim_user
 
 
+def _scim_bool(value: Any) -> bool:
+    """Read a SCIM boolean.
+
+    Microsoft Entra sends booleans as the strings "True" and "False", and
+    bool("False") is True: a deactivated user would have stayed active.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    raise ValueError(f"Invalid boolean value for 'active': {value!r}")
+
+
 def scim_to_user_params(scim_data: Dict[str, Any]) -> Dict[str, Any]:
     """Extract internal user parameters from a SCIM User resource.
 
@@ -124,8 +137,9 @@ def scim_to_user_params(scim_data: Dict[str, Any]) -> Dict[str, Any]:
     """
     params: Dict[str, Any] = {}
 
-    # userName → email
-    if "userName" in scim_data:
+    # userName, which is also the email unless there is a separate one
+    if scim_data.get("userName"):
+        params["scim_user_name"] = scim_data["userName"]
         params["email"] = scim_data["userName"]
 
     # displayName
@@ -141,8 +155,8 @@ def scim_to_user_params(scim_data: Dict[str, Any]) -> Dict[str, Any]:
             params["email"] = primary["value"]
 
     # active → is_active
-    if "active" in scim_data:
-        params["is_active"] = bool(scim_data["active"])
+    if scim_data.get("active") is not None:
+        params["is_active"] = _scim_bool(scim_data["active"])
 
     # Custom extension: role
     ext = scim_data.get(CUSTOM_SCHEMA_ROLE, {})
@@ -183,9 +197,12 @@ def scim_error(status: int, detail: str, scim_type: str = "") -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+# Accounts not created through SCIM have no userName of their own
+_USER_NAME_SQL = "COALESCE(scim_user_name, email)"
+
 _USER_ATTR_MAP = {
-    "userName": "email",
-    "username": "email",
+    "userName": _USER_NAME_SQL,
+    "username": _USER_NAME_SQL,
     "displayName": "display_name",
     "displayname": "display_name",
     "emails.value": "email",
@@ -196,6 +213,11 @@ _USER_ATTR_MAP = {
     "meta.created": "created_at",
     "meta.lastModified": "updated_at",
 }
+
+
+def _case_insensitive(col: str, operator: str) -> Optional[str]:
+    """The comparison for userName, where upper and lower case are the same."""
+    return f"lower({col}) {operator} lower(%s)" if col == _USER_NAME_SQL else None
 
 
 def parse_scim_filter(
@@ -249,10 +271,10 @@ def parse_scim_filter(
                     clauses.append(f"{col} = %s")
                     params.append(value.lower() in ("true", "1", "yes"))
                 else:
-                    clauses.append(f"{col} = %s")
+                    clauses.append(_case_insensitive(col, "=") or f"{col} = %s")
                     params.append(value)
             elif op == "ne":
-                clauses.append(f"{col} != %s")
+                clauses.append(_case_insensitive(col, "!=") or f"{col} != %s")
                 params.append(value)
             elif op == "co":
                 clauses.append(f"{col} ILIKE %s")
@@ -320,7 +342,12 @@ def apply_patch_operations(
             if not path and isinstance(value, dict):
                 # No path: value is a dict of attributes to set
                 mapped = scim_to_user_params(value)
+                if value.get("userName") and not value.get("emails"):
+                    del mapped["email"]
+                    _apply_user_name(value["userName"], current, mapped)
                 update_kwargs.update(mapped)
+            elif path.lower() == "username":
+                _apply_user_name(value, current, update_kwargs)
             elif path:
                 _apply_single_attr(path, value, update_kwargs)
         elif op == "remove":
@@ -333,16 +360,23 @@ def apply_patch_operations(
     return users.update_user(user_id, **update_kwargs)
 
 
+def _apply_user_name(user_name: str, current: Dict[str, Any], kwargs: Dict[str, Any]) -> None:
+    """Change the userName, and the email if both were the same."""
+    kwargs["scim_user_name"] = user_name
+    if (current.get("scim_user_name") or current.get("email")) == current.get("email"):
+        kwargs.setdefault("email", user_name)
+
+
 def _apply_single_attr(path: str, value: Any, kwargs: Dict[str, Any]) -> None:
     """Map a single SCIM path + value to update kwargs."""
     path_lower = path.lower()
 
-    if path_lower in ("username", "emails[type eq \"work\"].value", "emails.value"):
+    if path_lower in ("emails[type eq \"work\"].value", "emails.value"):
         kwargs["email"] = value
     elif path_lower == "displayname":
         kwargs["display_name"] = value
     elif path_lower == "active":
-        kwargs["is_active"] = bool(value)
+        kwargs["is_active"] = _scim_bool(value)
     elif path_lower == "name.formatted":
         kwargs["display_name"] = value
     elif path_lower == "name.givenname" or path_lower == "name.familyname":
@@ -762,7 +796,7 @@ def update_scim_group(
     external_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Update a SCIM group's mapping."""
-    if role_name:
+    if role_name is not None:
         from role_permissions import is_valid_role
         if not is_valid_role(role_name):
             raise ValueError(f"Role '{role_name}' does not exist")
@@ -866,13 +900,12 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
     - remove members: revert each user to SCIM_DEFAULT_ROLE
     - replace displayName or extension roleName: update group mapping
     """
-    import users as users_mod
-
     group = get_scim_group(group_id)
     if not group:
         return None
 
     update_kwargs: Dict[str, Any] = {}
+    new_roles: Dict[str, str] = {}
 
     for op_item in operations:
         op = op_item.get("op", "").lower()
@@ -885,8 +918,7 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
             for member in member_list:
                 uid = member.get("value") if isinstance(member, dict) else member
                 if uid:
-                    users_mod.change_role(uid, group["role_name"])
-                    logger.info("SCIM group %s: set user %s role to %s", group_id, uid, group["role_name"])
+                    new_roles[uid] = group["role_name"]
 
         elif op == "remove" and path == "members":
             # Remove members: revert to default role
@@ -894,8 +926,7 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
             for member in member_list:
                 uid = member.get("value") if isinstance(member, dict) else member
                 if uid:
-                    users_mod.change_role(uid, SCIM_DEFAULT_ROLE)
-                    logger.info("SCIM group %s: reverted user %s to %s", group_id, uid, SCIM_DEFAULT_ROLE)
+                    new_roles[uid] = SCIM_DEFAULT_ROLE
 
         elif op in ("add", "replace"):
             # Attribute updates
@@ -907,7 +938,33 @@ def apply_group_membership(group_id: str, operations: List[Dict[str, Any]]) -> O
                 if "rolename" in path and isinstance(value, str):
                     update_kwargs["role_name"] = value
 
-    if update_kwargs:
-        group = update_scim_group(group_id, **update_kwargs)
+    updated = update_scim_group(group_id, **update_kwargs) if update_kwargs else group
+    change_group_roles(group, new_roles, group_changed=bool(update_kwargs))
+    return updated
 
-    return group
+
+def change_group_roles(old_group: Dict[str, Any], new_roles: Dict[str, str], group_changed: bool) -> None:
+    """Change the members' roles after the group itself was changed.
+
+    All or none: if it is refused, the group gets its old values back too.
+    """
+    import users as users_mod
+
+    if not new_roles:
+        return
+    try:
+        users_mod.change_roles(new_roles)
+    except Exception:
+        if not group_changed:
+            raise
+        # Not update_scim_group(), which leaves out empty values
+        with _get_db_connection() as conn:
+            conn.cursor().execute(
+                "UPDATE scim_groups SET display_name = %s, role_name = %s, external_id = %s "
+                "WHERE id = %s",
+                (old_group["display_name"], old_group["role_name"],
+                 old_group.get("external_id"), old_group["id"]),
+            )
+            conn.commit()
+        raise
+    logger.info("SCIM group %s: changed roles: %s", old_group["id"], new_roles)

@@ -130,7 +130,7 @@ class ManageTab(QWidget):
 
         self.restore_file_btn = QPushButton("Restore from Backup File")
         self.restore_file_btn.setIcon(qta.icon('fa5s.file-upload', color='white'))
-        self.restore_file_btn.clicked.connect(self.undo_delete)
+        self.restore_file_btn.clicked.connect(self.restore_from_file)
         self.restore_file_btn.setStyleSheet("background-color: #3b82f6; border: 1px solid #3b82f6;")
         restore_btn_layout.addWidget(self.restore_file_btn)
 
@@ -471,58 +471,73 @@ class ManageTab(QWidget):
             )
 
     def undo_delete(self):
-        """Restore documents from last backup (undo)."""
-        if not self.last_backup:
-            # Try to load from file
-            from .shared import pick_open_file
-            file_path = pick_open_file(
+        """Restore documents from the last exported backup (undo)."""
+        if self.last_backup and self._restore(self.last_backup):
+            self.last_backup = None
+            self.undo_btn.setEnabled(False)
+
+    def restore_from_file(self):
+        """Restore documents from a backup file the user picks."""
+        from .shared import pick_open_file
+        file_path = pick_open_file(
+            self,
+            "Select Backup File",
+            "JSON Files (*.json)"
+        )
+        if not file_path:
+            return
+
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                backup = json.load(f)
+            if not isinstance(backup, dict) or not backup.get("backup_data"):
+                raise ValueError("This file is not a RagVault backup, or it is empty.")
+        except Exception as e:
+            QMessageBox.critical(
                 self,
-                "Select Backup File",
-                "JSON Files (*.json)"
+                "Load Failed",
+                f"Failed to load backup file:\n{str(e)}"
             )
-            
-            if not file_path:
-                return
-            
-            try:
-                with open(file_path, 'r') as f:
-                    self.last_backup = json.load(f)
-            except Exception as e:
-                QMessageBox.critical(
-                    self,
-                    "Load Failed",
-                    f"Failed to load backup file:\n{str(e)}"
-                )
-                return
-        
+            return
+        self._restore(backup)
+
+    def _restore(self, backup) -> bool:
+        """Ask, then restore a backup. Returns True if it was restored."""
         # Confirm restore
         reply = QMessageBox.question(
             self,
             "Confirm Restore",
-            f"Restore {self.last_backup.get('document_count', 0)} document(s) from backup?",
+            f"Restore {backup.get('document_count', 0)} document(s) from backup?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No
         )
         
         if reply != QMessageBox.Yes:
-            return
+            return False
         
         try:
             # Restore documents
-            backup_data = self.last_backup.get("backup_data", [])
+            backup_data = backup.get("backup_data", [])
             response = self.api_client.restore_documents(backup_data)
             
             chunks_restored = response.get("chunks_restored", 0)
             
-            QMessageBox.information(
-                self,
-                "Restore Complete",
-                f"✅ Successfully restored {chunks_restored} chunk(s)!"
-            )
-            
-            # Clear backup
-            self.last_backup = None
-            self.undo_btn.setEnabled(False)
+            message = f"✅ Successfully restored {chunks_restored} chunk(s)!"
+            made_private = response.get("made_private_count", 0)
+            if made_private:
+                message += (
+                    f"\n\n{made_private} document(s) are now private, because they were "
+                    f"private in the backup, or because the backup is from an older version "
+                    f"and doesn't say who could see them. You can share them again on the "
+                    f"Documents tab."
+                )
+            if response.get("keyword_search_ready") is False:
+                message += (
+                    "\n\nThe search index could not be updated completely, so a search may "
+                    "miss them for now. RagVault repairs this by itself."
+                )
+            QMessageBox.information(self, "Restore Complete", message)
+            return True
             
         except Exception as e:
             QMessageBox.critical(
@@ -530,3 +545,4 @@ class ManageTab(QWidget):
                 "Restore Failed",
                 f"Failed to restore documents:\n{str(e)}"
             )
+            return False

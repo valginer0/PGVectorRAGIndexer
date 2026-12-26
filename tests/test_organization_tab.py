@@ -227,7 +227,7 @@ class TestTabVisibilityStates:
         assert org_tab._outer_stack.currentWidget() == org_tab._tabs_page
         tab_titles = [org_tab._sub_tabs.tabText(i) for i in range(org_tab._sub_tabs.count())]
         assert "Overview" in tab_titles
-        assert "Users & Roles" in tab_titles
+        assert "Users && Roles" in tab_titles
         assert "Permissions" in tab_titles
         assert "Retention" in tab_titles
         assert "Activity" in tab_titles
@@ -250,7 +250,7 @@ class TestTabVisibilityStates:
         assert org_tab._outer_stack.currentWidget() == org_tab._tabs_page
         tab_titles = [org_tab._sub_tabs.tabText(i) for i in range(org_tab._sub_tabs.count())]
         assert "Overview" in tab_titles
-        assert "Users & Roles" in tab_titles
+        assert "Users && Roles" in tab_titles
         assert "Permissions" not in tab_titles
         assert "Retention" not in tab_titles
         assert "Activity" not in tab_titles
@@ -1672,7 +1672,7 @@ class TestSubTabWiring:
             org_tab.probe_and_refresh()
 
         tab_titles = [org_tab._sub_tabs.tabText(i) for i in range(org_tab._sub_tabs.count())]
-        assert tab_titles == ["Overview", "Users & Roles", "Permissions", "API Keys", "Licenses", "Retention", "Activity", "SCIM"]
+        assert tab_titles == ["Overview", "Users && Roles", "Permissions", "API Keys", "Licenses", "Retention", "Activity", "SCIM"]
 
     def test_only_keys_and_scim_available(self, org_tab, api_client):
         """Tab shows only the sub-tabs whose capabilities are available."""
@@ -2079,3 +2079,83 @@ class TestScimGroupManagement:
             panel._confirm_delete_group("g1", "Admins")
             mock_base.request.assert_not_called()
         panel.deleteLater()
+
+
+class TestLicensesPanelTable:
+    def test_organization_and_remove_button_are_readable(self, qapp, api_client):
+        """With the app's styles, the button text had no room and stayed blank."""
+        from desktop_app.ui.admin_tab import _LicensesPanel
+        from pathlib import Path
+
+        caps = ServerCapabilities(api_client)
+        old_style = qapp.styleSheet()
+        styles = Path(__file__).parent.parent / "desktop_app" / "ui" / "styles" / "main.qss"
+        qapp.setStyleSheet(styles.read_text(encoding="utf-8"))
+        try:
+            with patch.object(caps, "is_admin", return_value=True):
+                panel = _LicensesPanel(api_client, caps)
+                panel.resize(1000, 400)
+                keys = [
+                    {"kid": "k1", "org_name": "Ridgeway Partners", "edition": "team", "seats": 5,
+                     "expiry": 1893456000, "status": "active"},
+                    {"kid": "k2", "org_name": "", "status": "invalid"},
+                ]
+                with patch.object(
+                    api_client._system, "list_server_licenses", return_value={"keys": keys}
+                ):
+                    panel.refresh()
+                panel.show()
+                qapp.processEvents()
+            assert panel._table.item(0, 0).text() == "Ridgeway Partners"
+            assert panel._table.item(1, 0).text() == "—"
+            button = panel._table.cellWidget(0, 6)
+            text = button.fontMetrics().size(0, "Remove")
+            assert button.height() >= text.height() + 4
+            assert button.width() >= text.width() + 20
+        finally:
+            panel.deleteLater()
+            qapp.setStyleSheet(old_style)
+
+
+class TestActivityPanelNamesTheUser:
+    def test_user_name_is_shown(self, qapp, api_client):
+        from desktop_app.ui.admin_tab import _ActivityPanel
+        caps = ServerCapabilities(api_client)
+        caps._cache["activity"] = CapabilityStatus.AVAILABLE
+        panel = _ActivityPanel(api_client, caps)
+        entries = [
+            {"action": "document.visibility_changed", "user_id": "u1",
+             "details": {"by": "ann@example.com", "visibility": "private", "owner_id": None}},
+            {"action": "user.saml_login", "user_id": "u2", "details": {}},
+        ]
+        with patch.object(api_client, "get_activity_action_types", return_value={"actions": []}), \
+             patch.object(api_client, "get_activity_log", return_value={"entries": entries}):
+            panel.refresh()
+        assert panel._table.item(0, 3).text() == "ann@example.com"
+        assert panel._table.item(0, 3).toolTip() == "u1"
+        assert panel._table.item(0, 4).text() == "{'visibility': 'private'}"
+        assert panel._table.item(1, 3).text() == "u2"
+        panel.deleteLater()
+
+
+def test_the_old_product_name_is_not_shown():
+    """Texts in the app say RagVault. Folder names and comments may keep the old name."""
+    import ast
+    from pathlib import Path
+
+    ui = Path(__file__).parent.parent / "desktop_app" / "ui"
+    found = []
+    for path in ui.glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings = {
+            node.body[0].value for node in ast.walk(tree)
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef))
+            and node.body and isinstance(node.body[0], ast.Expr)
+        }
+        found += [
+            f"{path.name}:{node.lineno}" for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and node not in docstrings
+            and ("PGVectorRAGIndexer" in node.value or "pgvector_admin" in node.value)
+        ]
+    assert found == []

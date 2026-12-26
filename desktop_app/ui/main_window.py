@@ -107,7 +107,7 @@ class MainWindow(QMainWindow):
             _ver = (Path(__file__).parent.parent.parent / "VERSION").read_text().strip()
         except Exception:
             _ver = ""
-        title = f"PGVectorRAGIndexer v{_ver} - Document Management" if _ver else "PGVectorRAGIndexer - Document Management"
+        title = f"RagVault v{_ver} - Document Management" if _ver else "RagVault - Document Management"
         self.setWindowTitle(title)
         # Height: Need enough room for Settings tab content
         self.setMinimumSize(1100, 1000)

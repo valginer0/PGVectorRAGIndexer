@@ -79,8 +79,8 @@ def cmd_rotate_key(args):
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="pgvector-admin",
-        description="Manage PGVectorRAGIndexer API keys",
+        prog="ragvault_admin.py",
+        description="Manage RagVault API keys",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 

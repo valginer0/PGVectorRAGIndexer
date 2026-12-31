@@ -1,4 +1,4 @@
-# Quick Start Guide - PGVectorRAGIndexer v2.17.5
+# Quick Start Guide - PGVectorRAGIndexer v2.17.6
 
 Get up and running in 5 minutes!
 > 🔒 **Network safety tip**
@@ -6,7 +6,7 @@ Get up and running in 5 minutes!
 > This helps prevent other users on the same network from accessing local services.
 > For home or private networks, this is not a concern.
 
-## 🆕 What's New in v2.17.5
+## 🆕 What's New in v2.17.6
 
 - **Search Works Right Away in the Free Edition**: The app no longer uses up the server's request limit by itself, which made searches fail with "Rate limit exceeded".
 - **Quick Start Without Internet**: The first search after a start no longer waits over a minute for huggingface.co. The language model that is already on your computer is used.

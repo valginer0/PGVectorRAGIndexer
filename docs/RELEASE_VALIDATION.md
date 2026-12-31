@@ -37,6 +37,51 @@ without condition 1 is an unauthenticated API on the network.
 
 ## Results
 
+### v2.17.6 — PASSED, 2026-12-31
+
+**On Windows, tested on an UPGRADED install, not a fresh one.** Installed over
+v2.17.5 from the signed MSI of the release page (12,345,344 bytes, SHA-256
+`07622a9264dcc899c4d6f5edac577066f87e722d5a1278d56f9d08ebfbceabae`, signature valid).
+
+| # | Observed |
+|---|---|
+| 1 | App on `ghcr.io/valginer0/pgvectorragindexer:2.17.6`, bound to `127.0.0.1:8000` only |
+| 2 | `GET /documents` → **200** with no `X-API-Key` header |
+| 3 | Desktop app v2.17.6 connected and loaded the document tree |
+
+| | Before | After upgrade |
+|---|---|---|
+| Documents | 2,401 | **2,401** |
+| Chunks | 131,221 | **131,221** |
+| Fingerprint of all document text | recorded | **identical** |
+| Database migration | 021 | 021 (none in this release) |
+
+All six comparison searches returned identical results. The app opened 3 min 11 s
+after the installer. The server was ready 76 s after it started, including its
+automatic backup, so the app was open for about a minute before the server could
+answer. The server log of the first two minutes has no 429 responses. Docker
+showed the server as unhealthy for a short time, then healthy. One health check
+timed out after the start, probably while the test was reading the whole
+database; that cause was not confirmed.
+
+**Fresh Linux installation**, in a clean cloud container, with the published
+`install-linux.sh` and the published `2.17.6` image:
+
+| | Observed |
+|---|---|
+| Installation | 46 seconds with Docker present; `VERSION` 2.17.6; the installer added the missing `libxcb-cursor0` |
+| 1 | App on `ghcr.io/valginer0/pgvectorragindexer:2.17.6`, bound to loopback only |
+| 2 | Document endpoints → **200** for the desktop app, with no API key set |
+| 3 | Desktop app "RagVault v2.17.6" connected; Setup Wizard completed up to its last page |
+| Sample documents | 5 of 5 indexed in 17 seconds, including loading the language model |
+| Searches | **8 of 8** in a row returned 200 with the right passage first; no "Rate limit exceeded" (v2.17.5 refused 7 of 8) |
+
+The container's network blocked the language model's download, so its files were
+copied in. The download itself was not tested.
+
+**Not tested:** a fresh installation with the MSI on a clean Windows computer, and
+a Mac by hand.
+
 ### v2.17.5 — PASSED, 2026-12-26
 
 **Tested on an UPGRADED install, not a fresh one.** Installed from the signed MSI

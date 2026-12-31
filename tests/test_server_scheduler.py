@@ -70,6 +70,15 @@ class TestCronToSeconds:
     def test_invalid_cron_defaults_6h(self):
         assert ServerScheduler._cron_to_seconds("invalid") == 6 * 3600
 
+    @pytest.mark.parametrize("cron, seconds", [
+        ("0 * * * *", 3600),       # "Every hour" in the app
+        ("0 0 * * *", 24 * 3600),  # "Daily (midnight)" in the app
+        ("* * * * *", 60),
+        ("0 0 * * 1", 6 * 3600),   # not supported: default
+    ])
+    def test_hourly_and_daily(self, cron, seconds):
+        assert ServerScheduler._cron_to_seconds(cron) == seconds
+
     def test_empty_cron_defaults_6h(self):
         assert ServerScheduler._cron_to_seconds("") == 6 * 3600
 

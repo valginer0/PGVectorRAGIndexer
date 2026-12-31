@@ -166,6 +166,10 @@ curl -fsSL https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/main/i
 # Create documents directory
 mkdir -p documents
 
+# Create the license folder first: Docker would create it owned by root, and
+# then a license key could not be saved in it.
+mkdir -p "${HOME:-.}/.pgvector-license"
+
 echo -e "${GREEN}✓ Configuration complete${NC}"
 echo ""
 

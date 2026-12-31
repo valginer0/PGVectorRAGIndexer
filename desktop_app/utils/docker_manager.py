@@ -454,6 +454,13 @@ class DockerManager:
             
             logger.info("Starting Docker containers...")
             
+            # Create the license folder first: on Linux, Docker would create it
+            # owned by root, and then a license key could not be saved in it.
+            try:
+                (Path.home() / ".pgvector-license").mkdir(exist_ok=True)
+            except OSError as e:
+                logger.warning("Could not create the license folder: %s", e)
+
             # If force_pull, we should recreate them to pick up new images
             cmd = ["up", "-d"]
             if force_pull:

@@ -242,3 +242,44 @@ def test_install_license_rollback_preserves_original_file_contents(mock_write, m
         service.install_license(_make_key(edition="organization", org="Rollback New", seats=25, secret=TEST_SECRET))
 
     assert dest_file.read_text(encoding="utf-8") == original_key
+
+
+def test_install_license_replaces_empty_folder_it_cannot_write_to(tmp_path):
+    """Docker on Linux creates the folder owned by root when it is missing."""
+    folder = tmp_path / ".pgvector-license"
+    folder.mkdir()
+    with patch("desktop_app.utils.license_service.os.access", return_value=False), \
+         patch.object(Path, "rmdir", autospec=True, side_effect=os.rmdir) as rmdir:
+        LicenseService._prepare_license_dir(folder)
+    rmdir.assert_called_once()
+    assert folder.is_dir()
+
+
+def test_install_license_explains_folder_it_cannot_replace(tmp_path):
+    folder = tmp_path / ".pgvector-license"
+    folder.mkdir()
+    (folder / "license.key").write_text("old")
+    with patch("desktop_app.utils.license_service.os.access", return_value=False):
+        with pytest.raises(LicenseServiceError) as exc:
+            LicenseService._prepare_license_dir(folder)
+    assert "sudo chown" in exc.value.message
+    assert (folder / "license.key").read_text() == "old"
+
+
+@patch('desktop_app.utils.license_service.get_license_dir')
+def test_install_license_reports_server_refusal_and_still_reloads(mock_dir, tmp_path, monkeypatch):
+    monkeypatch.setenv("LICENSE_SIGNING_SECRET", TEST_SECRET)
+    monkeypatch.delenv("LICENSE_PUBLIC_KEY", raising=False)
+    mock_dir.return_value = tmp_path
+    client = DummyAPIClient()
+    client._base.request.side_effect = [RuntimeError("Permission 'system.admin' required."), MagicMock()]
+    key = _make_key(edition="team", org="Acme", seats=5, secret=TEST_SECRET)
+    wrapped = key[:40] + "\n " + key[40:]
+
+    with patch('desktop_app.utils.license_service.get_license_file_path', return_value=tmp_path / "license.key"), \
+         patch('desktop_app.utils.license_service.get_current_license'):
+        error = LicenseService(api_client=client).install_license(wrapped)
+
+    assert "system.admin" in error
+    assert client._base.request.call_count == 2
+    assert (tmp_path / "license.key").read_text() == key

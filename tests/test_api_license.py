@@ -142,8 +142,7 @@ async def test_get_license_warning(client):
 async def test_install_server_license_endpoint_stores_key(client):
     from license import AggregatedLicense, Edition
     agg = AggregatedLicense(edition=Edition.TEAM, seats=5, active_key_ids=["k1"])
-    with patch("routers.system_api.is_loopback_request", return_value=True), \
-         patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
+    with patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
          patch("license.validate_license_key") as mock_validate, \
          patch("server_settings_store.add_server_license_key") as mock_add, \
          patch("license.load_all_licenses", return_value=agg), \
@@ -160,21 +159,29 @@ async def test_install_server_license_endpoint_stores_key(client):
     mock_validate.assert_called_once_with(key, TEST_SECRET, ["HS256"])
     mock_add.assert_called_once_with(key)
 
-@pytest.mark.asyncio
-async def test_install_server_license_endpoint_rejects_non_loopback(client):
-    with patch("routers.system_api.is_loopback_request", return_value=False), \
-         patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
-         patch("license.validate_license_key") as mock_validate, \
-         patch("server_settings_store.set_server_license_key") as mock_store:
-        key = _make_key(secret=TEST_SECRET)
-        response = await client.post("/api/v1/license/install", json={"license_key": key})
+def _license_route_dependencies(method, path):
+    from routers.system_api import system_v1_router
+    for route in system_v1_router.routes:
+        if route.path.endswith(path) and method in route.methods:
+            return [d.dependency.__name__ for d in route.dependencies]
+    raise AssertionError(f"no route {method} {path}")
 
-    assert response.status_code == 403
-    detail = response.json()
-    assert detail["error_code"] == "AUTH_2002"
-    assert detail["details"]["loopback_required"] is True
-    mock_validate.assert_not_called()
-    mock_store.assert_not_called()
+
+def test_changing_server_licenses_needs_an_admin():
+    """Requests reach a Docker server from the gateway address, so the guard is
+    the administrator role and not the caller's address."""
+    assert _license_route_dependencies("POST", "/license/install") == ["require_admin"]
+    assert _license_route_dependencies("DELETE", "/license/{kid}") == ["require_admin"]
+
+
+@pytest.mark.asyncio
+async def test_install_server_license_endpoint_rejects_invalid_key(client):
+    with patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
+         patch("server_settings_store.add_server_license_key") as mock_add:
+        response = await client.post("/api/v1/license/install", json={"license_key": "not-a-key"})
+
+    assert response.status_code == 400
+    mock_add.assert_not_called()
 
 @pytest.mark.asyncio
 async def test_get_server_license_keys_endpoint(client):

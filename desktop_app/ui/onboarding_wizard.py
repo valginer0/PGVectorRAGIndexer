@@ -1014,16 +1014,23 @@ class OnboardingWizard(QDialog):
             from desktop_app.utils.license_service import LicenseService, LicenseServiceError
 
             svc = LicenseService(api_client=self._api_client)
-            svc.install_license(key)
+            server_error = svc.install_license(key)
             info = svc.get_current_license_info()
             edition = (
                 getattr(info.edition, "value", str(info.edition))
                 .replace("_", " ")
                 .title()
             )
-            self._show_license_result(
-                f"✓  License activated — {edition} edition.", success=True
-            )
+            if server_error:
+                self._show_license_result(
+                    f"The key is saved on this computer ({edition} edition), but the "
+                    f"RagVault server did not take it: {server_error}",
+                    success=False,
+                )
+            else:
+                self._show_license_result(
+                    f"✓  License activated — {edition} edition.", success=True
+                )
             self.settings_changed.emit()  # the Organization tab checks again
         except Exception as exc:
             self._show_license_result(str(exc), success=False)

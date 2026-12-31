@@ -95,6 +95,10 @@ EOF
         # Exporting this explicitly safeguards against legacy variables.
         export APP_IMAGE="$image"
         
+        # Create the license folder first: Docker would create it owned by root, and
+        # then a license key could not be saved in it.
+        mkdir -p "${HOME:-.}/.pgvector-license"
+
         docker compose --file docker-compose.yml --env-file "$env_file" pull
         docker compose --file docker-compose.yml --env-file "$env_file" down
         docker compose --file docker-compose.yml --env-file "$env_file" up -d

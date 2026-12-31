@@ -607,8 +607,7 @@ class TestInstallEndpointHTTP:
     async def test_add_action_default(self, http_client):
         key = _make_key(seats=5, kid="k1")
         agg = self._agg(5)
-        with patch("routers.system_api.is_loopback_request", return_value=True), \
-             patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
+        with patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
              patch("license.validate_license_key", return_value=MagicMock()), \
              patch("server_settings_store.add_server_license_key") as mock_add, \
              patch("license.reset_license"), \
@@ -627,8 +626,7 @@ class TestInstallEndpointHTTP:
     async def test_replace_action(self, http_client):
         key = _make_key(seats=25, kid="k-org")
         agg = AggregatedLicense(edition=Edition.ORGANIZATION, seats=25, active_key_ids=["k-org"])
-        with patch("routers.system_api.is_loopback_request", return_value=True), \
-             patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
+        with patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
              patch("license.validate_license_key", return_value=MagicMock()), \
              patch("server_settings_store.set_server_license_key") as mock_set, \
              patch("license.reset_license"), \
@@ -647,8 +645,7 @@ class TestInstallEndpointHTTP:
     @pytest.mark.asyncio
     async def test_invalid_action_rejected(self, http_client):
         key = _make_key(kid="k1")
-        with patch("routers.system_api.is_loopback_request", return_value=True), \
-             patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
+        with patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])), \
              patch("license.validate_license_key", return_value=MagicMock()):
             resp = await http_client.post(
                 "/api/v1/license/install",
@@ -657,16 +654,8 @@ class TestInstallEndpointHTTP:
         assert resp.status_code == 400
 
     @pytest.mark.asyncio
-    async def test_non_loopback_rejected(self, http_client):
-        key = _make_key(kid="k1")
-        with patch("routers.system_api.is_loopback_request", return_value=False):
-            resp = await http_client.post("/api/v1/license/install", json={"license_key": key})
-        assert resp.status_code == 403
-
-    @pytest.mark.asyncio
     async def test_missing_key_rejected(self, http_client):
-        with patch("routers.system_api.is_loopback_request", return_value=True):
-            resp = await http_client.post("/api/v1/license/install", json={})
+        resp = await http_client.post("/api/v1/license/install", json={})
         assert resp.status_code == 400
 
 
@@ -676,8 +665,7 @@ class TestDeleteLicenseEndpointHTTP:
     @pytest.mark.asyncio
     async def test_remove_existing_key(self, http_client):
         agg = AggregatedLicense(edition=Edition.COMMUNITY)
-        with patch("routers.system_api.is_loopback_request", return_value=True), \
-             patch("server_settings_store.remove_server_license_key", return_value=True), \
+        with patch("server_settings_store.remove_server_license_key", return_value=True), \
              patch("license.reset_license"), \
              patch("license.load_all_licenses", return_value=agg), \
              patch("license.set_current_license"):
@@ -689,16 +677,18 @@ class TestDeleteLicenseEndpointHTTP:
 
     @pytest.mark.asyncio
     async def test_remove_nonexistent_key_returns_404(self, http_client):
-        with patch("routers.system_api.is_loopback_request", return_value=True), \
-             patch("server_settings_store.remove_server_license_key", return_value=False):
+        with patch("server_settings_store.remove_server_license_key", return_value=False):
             resp = await http_client.delete("/api/v1/license/no-such-kid")
         assert resp.status_code == 404
 
     @pytest.mark.asyncio
-    async def test_non_loopback_rejected(self, http_client):
-        with patch("routers.system_api.is_loopback_request", return_value=False):
-            resp = await http_client.delete("/api/v1/license/any-kid")
-        assert resp.status_code == 403
+    async def test_key_from_the_license_file_is_not_removed(self, http_client):
+        agg = AggregatedLicense(edition=Edition.TEAM, seats=5, active_key_ids=["file-key"])
+        with patch("server_settings_store.remove_server_license_key", return_value=False), \
+             patch("routers.system_api.get_current_license", return_value=agg):
+            resp = await http_client.delete("/api/v1/license/file-key")
+        assert resp.status_code == 409
+        assert "license.key" in resp.text
 
 
 # ---------------------------------------------------------------------------
@@ -772,3 +762,44 @@ class TestOverageBannerLogic:
         call_args = win._overage_banner_text.setText.call_args[0][0]
         assert "28" in call_args
         assert "25" in call_args
+
+
+class TestKeysSoldOnTheWebsite:
+    """Website keys carry their id in ``jti`` and have no ``kid``."""
+
+    def _key(self, key_id, seats=25):
+        import time
+        import jwt
+        return jwt.encode(
+            {"edition": "organization", "org": "Acme", "seats": seats,
+             "iat": int(time.time()), "exp": int(time.time()) + 86400, "jti": key_id},
+            TEST_SECRET, algorithm="HS256",
+        )
+
+    def test_same_key_is_stored_once(self):
+        import server_settings_store as store
+        key = self._key("checkout:cs_1")
+        with patch.object(store, "get_server_license_keys", return_value=[key]), \
+             patch.object(store, "set_server_setting") as save:
+            store.add_server_license_key(self._key("checkout:cs_1"))
+        save.assert_not_called()
+
+    def test_second_key_is_added_and_can_be_removed(self):
+        import server_settings_store as store
+        first, second = self._key("checkout:cs_1"), self._key("checkout:cs_2")
+        with patch.object(store, "get_server_license_keys", return_value=[first]), \
+             patch.object(store, "set_server_setting") as save:
+            store.add_server_license_key(second)
+        assert save.call_args.args[1] == [first, second]
+        with patch.object(store, "get_server_license_keys", return_value=[first, second]), \
+             patch.object(store, "set_server_setting") as save:
+            assert store.remove_server_license_key("checkout:cs_1") is True
+        assert save.call_args.args[1] == [second]
+
+    def test_a_key_stored_twice_counts_once(self, tmp_path):
+        key = self._key("checkout:cs_1")
+        with patch("server_settings_store.get_server_license_keys", return_value=[key, key]), \
+             patch("license.get_license_file_path", return_value=tmp_path / "none"):
+            agg = load_all_licenses(signing_secret=TEST_SECRET)
+        assert agg.seats == 25
+        assert agg.active_key_ids == ["checkout:cs_1"]

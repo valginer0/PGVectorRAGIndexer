@@ -110,72 +110,54 @@ def get_server_license_keys() -> list:
     return []
 
 
+def license_key_id(license_key: str) -> Optional[str]:
+    """Return a license key's id without verifying it, or None.
+
+    Keys sold on the website carry their id in ``jti``; older hand-made ones
+    may use ``kid``. ``license.validate_license_key()`` reads both, so stacking
+    has to as well: matching ``kid`` alone stored a sold key twice (counting
+    its seats twice) and could never remove it.
+    """
+    if _jwt is None:
+        return None
+    try:
+        header = _jwt.get_unverified_header(license_key)
+        claims = _jwt.decode(license_key, options={"verify_signature": False})
+    except Exception:
+        return None
+    return header.get("kid") or claims.get("kid") or claims.get("jti")
+
+
 def add_server_license_key(license_key: str) -> None:
     """Append a license key to the stack.
 
-    Deduplicates by JWT ``kid`` claim so the same physical key cannot be
-    added twice.  Raises ``ServerSettingsStoreError`` on DB failure.
+    Deduplicates by key id so the same key cannot be added twice.
+    Raises ``ServerSettingsStoreError`` on DB failure.
     """
     license_key = license_key.strip()
     if not license_key:
         raise ValueError("license_key must not be empty")
 
-    # Extract kid for dedup (best-effort — no verification here)
-    new_kid: Optional[str] = None
-    if _jwt is not None:
-        try:
-            header = _jwt.get_unverified_header(license_key)
-            new_kid = header.get("kid") or _jwt.decode(
-                license_key,
-                options={"verify_signature": False},
-            ).get("kid")
-        except Exception:
-            pass
-
     existing = get_server_license_keys()
-
-    if new_kid and _jwt is not None:
-        for existing_key in existing:
-            try:
-                existing_header = _jwt.get_unverified_header(existing_key)
-                existing_kid = existing_header.get("kid") or _jwt.decode(
-                    existing_key,
-                    options={"verify_signature": False},
-                ).get("kid")
-                if existing_kid and existing_kid == new_kid:
-                    logger.info("License key %s already present — skipping duplicate", new_kid)
-                    return
-            except Exception:
-                continue
+    new_id = license_key_id(license_key)
+    if license_key in existing or (
+        new_id and any(license_key_id(key) == new_id for key in existing)
+    ):
+        logger.info("License key %s already present, skipping duplicate", new_id)
+        return
 
     existing.append(license_key)
     set_server_setting(_LICENSE_KEYS_SETTING, existing)
 
 
 def remove_server_license_key(kid: str) -> bool:
-    """Remove a license key from the stack by its JWT ``kid`` claim.
+    """Remove a license key from the stack by its id.
 
     Returns ``True`` if a key was removed, ``False`` if not found.
     """
     existing = get_server_license_keys()
-    updated = []
-    removed = False
-
-    for key in existing:
-        try:
-            if _jwt is None:
-                raise ImportError("PyJWT not available")
-            header = _jwt.get_unverified_header(key)
-            key_kid = header.get("kid") or _jwt.decode(
-                key, options={"verify_signature": False}
-            ).get("kid")
-            if key_kid == kid:
-                removed = True
-                continue
-        except Exception:
-            pass
-        updated.append(key)
-
-    if removed:
-        set_server_setting(_LICENSE_KEYS_SETTING, updated)
-    return removed
+    updated = [key for key in existing if license_key_id(key) != kid]
+    if len(updated) == len(existing):
+        return False
+    set_server_setting(_LICENSE_KEYS_SETTING, updated)
+    return True

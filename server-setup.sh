@@ -196,6 +196,10 @@ if [ "$NO_START" = true ]; then
 else
     echo -e "${GREEN}[4/5] Starting containers...${NC}"
 
+    # Create the license folder first: Docker would create it owned by root, and
+    # then a license key could not be saved in it.
+    mkdir -p "${HOME:-.}/.pgvector-license"
+
     # Use docker-compose.yml (has both db + app)
     if docker compose version &> /dev/null; then
         docker compose up -d

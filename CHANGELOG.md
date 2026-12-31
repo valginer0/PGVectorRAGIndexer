@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **On Linux a purchased license key could not be activated** ("Permission
+  denied"). Docker had created the license folder as root before the app used
+  it. The setup scripts and the app now create it first, and the app replaces an
+  empty folder it can't write to
+- **A second Organization license could not be added.** With the server in
+  Docker, "Add License Key" always answered "only allowed from the local
+  machine", and entering the key in Settings replaced the first one. An
+  administrator can now add and remove license keys from the app, and the seats
+  add up. The same key added twice counts once
+- The Licenses list also shows a key from the server's license.key file, and
+  the app says so when the server did not take a key
+- A license key with line breaks from an email also works in the Setup Wizard
+- Folders scanned by the server's own scheduler every hour or once a day were
+  scanned every 6 hours instead
+
+### Changed
+- Installing or removing a license key on the server needs an administrator's
+  API key when API keys are on. Before, any key worked, but only from inside the
+  server's container
+
 ## [2.17.6] - 2026-12-31
 
 ### Fixed

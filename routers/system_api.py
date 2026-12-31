@@ -13,7 +13,6 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
-from auth import is_loopback_request
 
 _START_TIME = time.time()
 
@@ -121,24 +120,20 @@ async def license_info():
     return get_current_license().to_dict()
 
 
-@system_v1_router.post("/license/install", dependencies=[Depends(require_api_key)])
+@system_v1_router.post("/license/install", dependencies=[Depends(require_admin)])
 async def install_server_license(request: Request):
     """Persist a backend license token so server-managed endpoints can use it.
 
     ``action`` field (optional, default ``"add"``):
     - ``"add"``     — append to the stack (deduplicates by kid)
     - ``"replace"`` — remove all existing keys and set only this one
-    """
-    from license import validate_license_key, resolve_verification_context, load_all_licenses, reset_license, set_current_license
-    from server_settings_store import add_server_license_key, set_server_license_key, get_server_license_keys
-    from errors import raise_api_error, ErrorCode
 
-    if not is_loopback_request(request):
-        raise_api_error(
-            ErrorCode.FORBIDDEN,
-            message="License install is only allowed from the local machine.",
-            details={"loopback_required": True},
-        )
+    Admins only. This used to be limited to loopback callers, but the published
+    server runs in Docker, where every request comes from the gateway address,
+    so nobody could install a license this way.
+    """
+    from license import LicenseError, validate_license_key, resolve_verification_context, load_all_licenses, reset_license, set_current_license
+    from server_settings_store import add_server_license_key, set_server_license_key, get_server_license_keys
 
     body = await request.json()
     license_key = (body.get("license_key") or "").strip() if isinstance(body, dict) else ""
@@ -149,7 +144,10 @@ async def install_server_license(request: Request):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="action must be 'add' or 'replace'")
 
     signing_secret, algorithms = resolve_verification_context()
-    info = validate_license_key(license_key, signing_secret, algorithms)
+    try:
+        validate_license_key(license_key, signing_secret, algorithms)
+    except LicenseError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
     if action == "replace":
         set_server_license_key(license_key)
@@ -174,21 +172,18 @@ async def install_server_license(request: Request):
     }
 
 
-@system_v1_router.delete("/license/{kid}", dependencies=[Depends(require_api_key)])
-async def remove_server_license(kid: str, request: Request):
-    """Remove a stacked license key by its JWT kid claim."""
+@system_v1_router.delete("/license/{kid}", dependencies=[Depends(require_admin)])
+async def remove_server_license(kid: str):
+    """Remove a stacked license key by its id. Admins only."""
     from license import reset_license, load_all_licenses, set_current_license
     from server_settings_store import remove_server_license_key
-    from errors import raise_api_error, ErrorCode
-
-    if not is_loopback_request(request):
-        raise_api_error(
-            ErrorCode.FORBIDDEN,
-            message="License removal is only allowed from the local machine.",
-            details={"loopback_required": True},
-        )
 
     removed = remove_server_license_key(kid)
+    if not removed and kid in getattr(get_current_license(), "active_key_ids", []):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This key comes from the license.key file on the server. Delete that file and restart RagVault to remove it.",
+        )
     if not removed:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No key with kid '{kid}' found")
 
@@ -200,7 +195,13 @@ async def remove_server_license(kid: str, request: Request):
     from license_overage import invalidate_overage_cache
     invalidate_overage_cache()
 
-    return {"status": "removed", "kid": kid, "total_licensed_seats": new_agg.seats}
+    return {
+        "status": "removed",
+        "kid": kid,
+        "total_licensed_seats": new_agg.seats,
+        # The server also reads its license.key file; a key left there still counts.
+        "still_active_from_file": kid in new_agg.active_key_ids,
+    }
 
 
 @system_v1_router.get("/license/usage", dependencies=[Depends(require_api_key)])
@@ -229,14 +230,21 @@ async def get_license_usage():
 @system_v1_router.get("/license/keys", dependencies=[Depends(require_admin)])
 async def get_server_license_keys_endpoint():
     """List all stacked license keys, decoded, with status."""
-    from server_settings_store import get_server_license_keys
-    from license import validate_license_key, resolve_verification_context, LicenseExpiredError, LicenseInvalidError, LicenseError
+    from server_settings_store import get_server_license_keys, license_key_id
+    from license import get_license_file_path, validate_license_key, resolve_verification_context, LicenseExpiredError, LicenseInvalidError, LicenseError
 
-    keys = get_server_license_keys()
+    keys = [(key, "server") for key in get_server_license_keys()]
+    # The server also counts the key in its license.key file, so show that one.
+    try:
+        file_key = "".join(get_license_file_path().read_text(encoding="utf-8").split())
+        if file_key and all(license_key_id(key) != license_key_id(file_key) for key, _ in keys):
+            keys.append((file_key, "file"))
+    except OSError:
+        pass
     signing_secret, algorithms = resolve_verification_context()
 
     results = []
-    for key_string in keys:
+    for key_string, source in keys:
         try:
             # Decode payload without verification to get claims
             header = jwt.get_unverified_header(key_string)
@@ -259,7 +267,8 @@ async def get_server_license_keys_endpoint():
                 "org_name": claims.get("org", ""),
                 "seats": claims.get("seats", 0),
                 "expiry": claims.get("exp"),
-                "status": status_val
+                "status": status_val,
+                "source": source,
             })
         except Exception as e:
             logger.warning(f"Failed to parse a stacked license key: {e}")

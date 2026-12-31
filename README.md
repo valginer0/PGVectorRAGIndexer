@@ -115,6 +115,13 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ### 🆕 Latest Fixes (v2.17.5)
 
+- **✅ Search Works Right Away in the Free Edition**: The app no longer uses up the server's request limit by itself, which made searches fail with "Rate limit exceeded".
+- **✅ Quick Start Without Internet**: The first search after a start no longer waits over a minute for huggingface.co. The language model that is already on your computer is used.
+- **✅ Opens on Ubuntu**: The Linux installer adds a system library that a standard Ubuntu desktop lacks. Without it the app closed right away.
+- **✅ Clearer Setup**: The Setup Wizard shows the passage a search found, the sample documents give the current prices, and the first question about the usage log says plainly that nothing is sent to us.
+
+### Recent Fixes (v2.17.5)
+
 - **✅ Restore Works Again**: **Undo Last Delete** and **Restore from Backup File** bring documents back, with their owner and visibility. In v2.17.4 they failed. Backups made with older versions can be restored too.
 - **✅ Automatic User Creation (SCIM)**: Okta and Microsoft Entra can create and deactivate users again.
 - **✅ The Activity Log Says Who**: Changes to a document's visibility, to users and to collection access name the person who made them.

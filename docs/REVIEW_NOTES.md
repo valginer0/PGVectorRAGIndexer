@@ -1,7 +1,7 @@
 # Code Review Notes — Second Pass
 
 > Generated during Windsurf session, Apr 2026.
-> All first-pass fixes (commit 6084dcf) are already applied.
+> All first-pass fixes (commit 04fe56b) are already applied.
 > This file tracks second-pass findings and their fix status.
 
 ---
@@ -111,7 +111,7 @@ export for future developers.
 
 ## Third Pass — Additional Findings (Apr 2026)
 
-### T1. `datetime.utcnow()` deprecated in Python 3.12+ [FIXED — commit dddab86]
+### T1. `datetime.utcnow()` deprecated in Python 3.12+ [FIXED — commit 3de02c4]
 **Files:** `routers/system_api.py`, `routers/indexing_api.py`, `database.py`,
 `indexer_v2.py`, `document_processor.py`
 `datetime.utcnow()` is deprecated in Python 3.12+ and generates
@@ -121,7 +121,7 @@ DeprecationWarning count in tests: 286 → 99 (-187).
 **Note:** Desktop app files (`source_open_manager.py`, `analytics.py`) also use
 `utcnow()` but are left for now — they're not part of the backend test suite.
 
-### T2. `import os as _os` inside function bodies [FIXED — commit dddab86]
+### T2. `import os as _os` inside function bodies [FIXED — commit 3de02c4]
 **File:** `routers/scheduling_api.py:54,225`
 `os` was re-imported inside two functions. Hoisted to module level.
 

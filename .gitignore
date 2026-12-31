@@ -247,3 +247,6 @@ scripts/bin/
 # (but version shared agent skills, mirroring the .claude/ carve-out)
 .codex/*
 !.codex/skills/
+
+# Local profiling results list personal file names
+/tools/profiling/bulk_profile*.json

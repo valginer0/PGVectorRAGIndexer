@@ -16,9 +16,9 @@ turns out to be real. Always record how to re-verify the conclusion.
 
 ### What happened
 
-`.env.neon-demo` was swept into commit `873112e` (2026-02-21, "chore: release
+`.env.neon-demo` was swept into commit `5faaa4a` (2026-02-21, "chore: release
 v2.6.2") by a broad `git add`, and stayed in a public repository until it was
-removed in `95fc792` (2026-08-26). The `.gitignore` rule at the time was a
+removed in `da0bc18` (2026-08-26). The `.gitignore` rule at the time was a
 bare `.env`, which does not match `.env.*` — that is how it slipped through.
 
 ### What was actually in it
@@ -35,7 +35,7 @@ A hostname, port, username, database name and SSL mode are not exploitable
 without a password. **No working credential was ever present in git history**,
 so there was nothing to rotate — for the database or for Stripe.
 
-### ⚠️ The trap: `95fc792`'s commit message is wrong
+### ⚠️ The trap: `da0bc18`'s commit message is wrong
 
 That commit message reads *"(Neon Postgres credentials + Stripe webhook
 secret) … Rotate both credentials."* It was written **before** anyone opened
@@ -50,7 +50,7 @@ taken at face value and the "leak" was reported to the user a second time.
 
 ```bash
 # 1. What was actually in the file — expect two literal "REDACTED" values
-git show 873112e:.env.neon-demo
+git show 5faaa4a:.env.neon-demo
 
 # 2. Every commit that ever touched it — expect exactly two (add, remove)
 git log --all --oneline -- .env.neon-demo
@@ -71,4 +71,4 @@ tracked), so no `.env.<variant>` can be committed by accident again.
 
 The demo Neon endpoint's hostname, username and database name are public in
 history forever. Not exploitable without a password. The demo project itself
-was retired on 2026-08-27 (see `c955f7a`), so the endpoint is moot.
+was retired on 2026-08-27 (see `e4e7f69`), so the endpoint is moot.

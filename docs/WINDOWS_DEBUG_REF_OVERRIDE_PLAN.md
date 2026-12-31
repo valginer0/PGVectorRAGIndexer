@@ -88,7 +88,7 @@ Examples:
 
 - `debug/windows-license-org-tab`
 - `v2.9.0`
-- `b7ea414`
+- `706b583`
 
 This is still useful for:
 

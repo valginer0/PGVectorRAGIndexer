@@ -286,7 +286,7 @@ class SettingsTab(QWidget):
 
         # Toggle
         self._analytics_checkbox = QCheckBox(
-            "Help improve RagVault by sharing anonymous usage data"
+            "Keep a usage log on this computer and on your RagVault server"
         )
         from desktop_app.utils import app_config
         self._analytics_checkbox.setChecked(app_config.get("analytics_enabled", False))
@@ -294,8 +294,8 @@ class SettingsTab(QWidget):
         vbox.addWidget(self._analytics_checkbox)
 
         desc = QLabel(
-            "We collect only event types, counts, and OS version. "
-            "No document content, file names, or search queries."
+            "Records only event types, counts, and OS version, and sends "
+            "nothing to us. No document content, file names, or search queries."
         )
         desc.setWordWrap(True)
         desc.setStyleSheet(f"color: {Theme.TEXT_SECONDARY}; font-size: 12px;")

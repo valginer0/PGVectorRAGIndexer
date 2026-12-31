@@ -13,6 +13,9 @@ from desktop_app.utils.api_client import APIClient, CapabilityStatus, ProbeResul
 
 logger = logging.getLogger(__name__)
 
+# The server's answer when the edition has no organization features.
+EDITION_DENIED_CODE = "LIC_3006"
+
 # Endpoints to probe (all GET, read-only, no side effects)
 _PROBES: Dict[str, str] = {
     "me":          "/api/v1/me",
@@ -80,6 +83,11 @@ class ServerCapabilities:
                     self._probe_errors[name] = result.error_message
                     self._probe_results[name] = result
                     logger.warning("Probe %s: UNREACHABLE (error=%s)", name, result.error_message)
+
+                # One edition denial settles it for the whole console. Asking
+                # the other endpoints too would only use up the rate limit.
+                if result.error_code == EDITION_DENIED_CODE:
+                    break
         finally:
             self._probing = False
 

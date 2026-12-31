@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Searches failed with "Rate limit exceeded" in the free edition.** The app
+  asked the server again and again whether the Team features were available,
+  about 90 requests a minute, which is more than the server allows. In a new
+  installation most first searches were refused. The app now stops asking once
+  it has the answer. It asks again when a license is added or the Organization
+  tab is opened
+- **The first search without internet took over a minute.** After each start,
+  RagVault asked huggingface.co about a language model it had already
+  downloaded. It now uses the downloaded copy without going online
+- **On Linux the app could close right after installation**, because a standard
+  Ubuntu desktop lacks a library it needs (libxcb-cursor0). The installer adds
+  it. The start script no longer installs packages into the system Python
+- The Setup Wizard shows the passage that a search found, not only the file name
+- The sample documents gave old yearly prices and a demo address that is no
+  longer offered
+- The first-start question about usage data said it was shared with us. It isn't:
+  the log goes only to your own computer and RagVault server. The text says so now
+- The guides' Windows command for connecting to a company server needed a file
+  that the reader didn't have
+
 ## [2.17.5] - 2026-12-26
 
 ### Fixed

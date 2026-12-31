@@ -19,7 +19,7 @@ class AnalyticsConsentDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Help Improve RagVault")
+        self.setWindowTitle("Usage Log")
         self.setMinimumWidth(460)
         self.setModal(True)
         self._accepted = False
@@ -35,19 +35,20 @@ class AnalyticsConsentDialog(QDialog):
         layout.setContentsMargins(24, 20, 24, 20)
 
         # Icon + title
-        title = QLabel("Help Improve RagVault")
+        title = QLabel("Keep a usage log?")
         title.setStyleSheet("font-size: 16px; font-weight: 600;")
         layout.addWidget(title)
 
         # Explanation
         explanation = QLabel(
-            "Share anonymous usage data to help us improve the app. "
-            "We collect only event types (e.g. 'search completed'), "
-            "counts, and your OS version.\n\n"
-            "We never collect document content, file names, search "
-            "queries, or any personally identifiable information.\n\n"
-            "You can review exactly what is sent and turn this off "
-            "at any time in Settings."
+            "RagVault can record how the app is used, such as "
+            "'search completed'. The record stays on this computer and on "
+            "the RagVault server you connect to. Nothing is sent to us or "
+            "to anyone else.\n\n"
+            "It never contains document content, file names or search "
+            "queries.\n\n"
+            "The log is off unless you turn it on here. You can read it or "
+            "change your choice at any time in Settings."
         )
         explanation.setWordWrap(True)
         explanation.setStyleSheet(f"color: {Theme.TEXT_SECONDARY}; line-height: 1.5;")
@@ -55,7 +56,7 @@ class AnalyticsConsentDialog(QDialog):
 
         # What we collect summary
         summary = QLabel(
-            "<b>What we collect:</b><br>"
+            "<b>What is recorded:</b><br>"
             "- Event types (app started, search completed, upload completed)<br>"
             "- Result counts and durations (no content)<br>"
             "- OS version and app version<br>"
@@ -72,14 +73,14 @@ class AnalyticsConsentDialog(QDialog):
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(12)
 
-        no_btn = QPushButton("No Thanks")
+        no_btn = QPushButton("Keep It Off")
         no_btn.setMinimumHeight(36)
         no_btn.clicked.connect(self._on_decline)
         btn_layout.addWidget(no_btn)
 
         btn_layout.addStretch()
 
-        yes_btn = QPushButton("Yes, I'd Like to Help")
+        yes_btn = QPushButton("Turn It On")
         yes_btn.setMinimumHeight(36)
         yes_btn.setProperty("class", "primary")
         yes_btn.setIcon(qta.icon("fa5s.chart-bar", color="white"))

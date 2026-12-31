@@ -120,6 +120,13 @@ class TestPricingConsistencyAcrossDocs:
     def test_versioned_terms_link_present(self, doc):
         assert "https://www.ragvault.net/self-service-terms-2026-11-18.html" in _read(doc)
 
+    def test_sample_documents_quote_current_prices(self):
+        """The Setup Wizard puts these into every new customer's first search."""
+        for path in sorted((ROOT / "desktop_app" / "sample_data").glob("*.txt")):
+            text = path.read_text(encoding="utf-8")
+            assert set(re.findall(r"\$[\d,]*\d", text)) <= {"$499", "$1,299"}, path.name
+            assert "/year" not in text and "onrender.com" not in text, path.name
+
     def test_old_pricing_tracker_is_explicitly_historical(self):
         doc = _read("docs/IMPLEMENTATION_TRACKER.md")
         assert "Commercial offer history" in doc

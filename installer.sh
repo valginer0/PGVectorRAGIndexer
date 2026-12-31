@@ -291,6 +291,13 @@ install_docker() {
     fi
     
     if command -v docker &>/dev/null; then
+        if [[ "$OS_TYPE" == "linux" ]]; then
+            show_warning "Docker is installed, but this user can't reach it"
+            show_info "Start it:             sudo systemctl start docker"
+            show_info "Allow your user:      sudo usermod -aG docker $USER  (then log out and in)"
+            show_info "Then run the installer again"
+            return 1
+        fi
         show_warning "Docker installed but not running"
         show_info "Please start Docker Desktop and run the installer again"
         return 1
@@ -313,6 +320,33 @@ install_docker() {
     show_error "Docker installation requires manual setup"
     show_info "Install from: https://docs.docker.com/get-docker/"
     return 1
+}
+
+# Qt can't open a window on X11 without this library, and a standard Ubuntu
+# desktop (24.04 and 26.04) doesn't include it.
+has_qt_library() {
+    PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null | grep -q 'libxcb-cursor\.so\.0'
+}
+
+install_qt_library() {
+    if [[ "$OS_TYPE" != "linux" ]] || has_qt_library; then
+        return 0
+    fi
+
+    show_info "Installing a system library the desktop app needs (asks for your password)"
+    if command -v apt-get &>/dev/null; then
+        sudo apt-get install -y libxcb-cursor0 >/dev/null || true
+    elif command -v dnf &>/dev/null; then
+        sudo dnf install -y xcb-util-cursor >/dev/null || true
+    fi
+
+    if has_qt_library; then
+        show_success "System library installed"
+    else
+        show_warning "Could not install the library. If the app doesn't open, run:"
+        show_info "  Ubuntu/Debian: sudo apt install libxcb-cursor0"
+        show_info "  Fedora:        sudo dnf install xcb-util-cursor"
+    fi
 }
 
 # ============================================================================
@@ -497,7 +531,8 @@ main() {
     # Step 5: Check Docker
     show_step 5 "Checking Docker" "~1 minute"
     if ! install_docker; then
-        show_warning "Continuing without Docker - some features may not work"
+        show_warning "Continuing without Docker. On this computer, search needs Docker."
+        show_warning "Without it, the app can only connect to a RagVault server elsewhere."
     fi
     
     # Step 6: Setup application
@@ -506,6 +541,7 @@ main() {
         show_error "Application setup failed"
         exit 1
     fi
+    install_qt_library
     
     # Complete!
     echo ""
@@ -519,7 +555,8 @@ main() {
     echo -e "    cd $INSTALL_DIR && ./run_desktop_app.sh"
     echo ""
     echo -e "  ${GRAY}To uninstall:${NC}"
-    echo -e "    rm -rf $INSTALL_DIR"
+    echo -e "    cd $INSTALL_DIR && docker compose down && cd ~ && rm -rf $INSTALL_DIR"
+    echo -e "    (your indexed data stays in Docker; add -v after \"down\" to delete it too)"
     echo ""
     
     # Launch the app

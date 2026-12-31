@@ -245,3 +245,37 @@ class TestEmbeddingDimensions:
         
         dimensions = [len(emb) for emb in embeddings]
         assert len(set(dimensions)) == 1  # All should have same dimension
+
+
+class TestCachedModelLoad:
+    """Once downloaded, the model must load without asking Hugging Face."""
+
+    def _load(self, monkeypatch, cached, fail_local=False):
+        import huggingface_hub
+        import sentence_transformers
+
+        calls = []
+
+        class FakeModel:
+            device = "cpu"
+
+            def __init__(self, name, device=None, local_files_only=False):
+                calls.append(local_files_only)
+                if local_files_only and fail_local:
+                    raise OSError("weights missing")
+
+        monkeypatch.setattr(sentence_transformers, "SentenceTransformer", FakeModel)
+        monkeypatch.setattr(
+            huggingface_hub, "try_to_load_from_cache",
+            lambda repo_id, filename: "/cache/modules.json" if cached else None)
+        assert isinstance(EmbeddingService().model, FakeModel)
+        return calls
+
+    def test_cached_model_loads_locally_only(self, monkeypatch):
+        assert self._load(monkeypatch, cached=True) == [True]
+
+    def test_missing_model_is_downloaded(self, monkeypatch):
+        assert self._load(monkeypatch, cached=False) == [False]
+
+    def test_incomplete_download_falls_back_to_online(self, monkeypatch):
+        assert self._load(monkeypatch, cached=True, fail_local=True) == [True, False]

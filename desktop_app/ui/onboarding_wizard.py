@@ -328,7 +328,7 @@ class OnboardingWizard(QDialog):
         layout.addWidget(self._radio_local)
 
         local_note = QLabel(
-            "    Docker Desktop must be running.  "
+            "    Docker Desktop or Rancher Desktop must be running.  "
             "RagVault manages the server containers for you automatically."
         )
         local_note.setWordWrap(True)
@@ -342,7 +342,7 @@ class OnboardingWizard(QDialog):
 
         # --- Remote option ---
         self._radio_remote = QRadioButton(
-            "On a shared server  (teams & organizations)"
+            "On a shared server  (teams && organizations)"  # "&&" shows as "&"
         )
         self._radio_remote.setStyleSheet(
             f"font-size: 13px; color: {Theme.TEXT_PRIMARY}; font-weight: 500;"
@@ -956,7 +956,7 @@ class OnboardingWizard(QDialog):
                 ver_text = f"Server version: {version}" if version else ""
                 self._verify_detail_lbl.setText(ver_text)
 
-            self._verify_detail_lbl.setVisible(True)
+            self._verify_detail_lbl.setVisible(bool(self._verify_detail_lbl.text()))
             self._next_btn.setEnabled(True)
         else:
             self._verify_ok = False
@@ -1024,6 +1024,7 @@ class OnboardingWizard(QDialog):
             self._show_license_result(
                 f"✓  License activated — {edition} edition.", success=True
             )
+            self.settings_changed.emit()  # the Organization tab checks again
         except Exception as exc:
             self._show_license_result(str(exc), success=False)
         finally:
@@ -1214,7 +1215,7 @@ class OnboardingWizard(QDialog):
         )
         card_layout.addWidget(title_lbl)
 
-        snippet = (result.get("content") or result.get("text") or "")[:220]
+        snippet = (result.get("text_content") or "")[:220]
         if snippet:
             snippet_lbl = QLabel(snippet + ("…" if len(snippet) >= 220 else ""))
             snippet_lbl.setWordWrap(True)
@@ -1224,7 +1225,7 @@ class OnboardingWizard(QDialog):
             )
             card_layout.addWidget(snippet_lbl)
 
-        score = result.get("score") or result.get("similarity")
+        score = result.get("relevance_score")
         if score is not None:
             score_lbl = QLabel(f"Relevance: {float(score):.0%}")
             score_lbl.setStyleSheet(

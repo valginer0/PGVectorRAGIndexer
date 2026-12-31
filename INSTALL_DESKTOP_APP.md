@@ -11,7 +11,8 @@ For technical details, see [SECURITY.md](SECURITY.md).
 > **Already have a PGVectorRAGIndexer server at your company?**
 > You only need the desktop app — no Docker required on your machine.
 > Follow the [Remote Client Setup](docs/DEPLOYMENT.md#quick-start-desktop-client-remote-mode) instead of the installers below.
-> On Windows, run in PowerShell: `.\bootstrap_desktop_app.ps1 -RemoteBackend "http://your-server:8000"`
+> On Windows, install Python and Git first, then run in PowerShell:
+> `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/main/bootstrap_desktop_app.ps1))) -RemoteBackend "http://your-server:8000"`
 
 ## Windows Installation
 
@@ -23,8 +24,10 @@ For technical details, see [SECURITY.md](SECURITY.md).
 2. **Double-click** the downloaded file
 3. **Wait** for the installer to complete
 
+On a computer without Docker, allow about 15 minutes, plus up to two restarts of Windows. The installer continues by itself after a restart.
+
 The installer will automatically:
-- ✅ Install Python, Git, and Docker if missing
+- ✅ Install Python, Git, and Docker (Rancher Desktop) if missing
 - ✅ Set up the application
 - ✅ Create a Desktop Shortcut
 - ✅ Launch the app when ready

@@ -60,10 +60,12 @@ class EmbeddingService:
         try:
             from sentence_transformers import SentenceTransformer
             logger.info(f"Loading embedding model: {self.config.model_name}")
-            self._model = SentenceTransformer(
-                self.config.model_name,
-                device=self.config.device
-            )
+            self._model = self._load_cached_model(SentenceTransformer)
+            if self._model is None:
+                self._model = SentenceTransformer(
+                    self.config.model_name,
+                    device=self.config.device
+                )
             logger.info(
                 f"Model loaded successfully "
                 f"(dimension={self.config.dimension}, device={self._model.device})"
@@ -72,6 +74,31 @@ class EmbeddingService:
             logger.error(f"Failed to load embedding model: {e}")
             raise ModelLoadError(f"Model loading failed: {e}")
     
+    def _load_cached_model(self, model_class) -> Optional["SentenceTransformer"]:
+        """Load an already downloaded model without contacting Hugging Face.
+
+        A normal load asks huggingface.co about every file, even when all of
+        them are cached. Without internet each request is retried with growing
+        delays, and the first search after a start takes over a minute.
+
+        Returns None when the model still has to be downloaded.
+        """
+        from huggingface_hub import try_to_load_from_cache
+
+        name = self.config.model_name
+        repo_id = name if "/" in name else f"sentence-transformers/{name}"
+        try:
+            # Without a cached modules.json the library would quietly build a
+            # generic model instead of failing, so don't try a local-only load.
+            if not isinstance(try_to_load_from_cache(repo_id, "modules.json"), str):
+                return None
+            return model_class(
+                name, device=self.config.device, local_files_only=True
+            )
+        except Exception as e:
+            logger.info(f"Cached model is not usable, downloading it: {e}")
+            return None
+
     def _get_cache_key(self, text: str) -> str:
         """Generate cache key for text."""
         return hashlib.md5(text.encode()).hexdigest()

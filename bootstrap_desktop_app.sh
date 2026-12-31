@@ -134,7 +134,10 @@ if [ -d "$INSTALL_DIR" ]; then
         
         # Reset any local changes and pull
         git reset --hard HEAD 2>/dev/null || true
-        if ! git pull origin "$BRANCH"; then
+        # If the branch history was rewritten, take the published state. Re-cloning
+        # is the last resort, because it deletes the user's files in this folder.
+        if ! git pull --ff-only origin "$BRANCH" &&
+           ! { git fetch origin "$BRANCH" && git reset --hard FETCH_HEAD; }; then
             echo -e "${YELLOW}Pull failed, removing and re-cloning...${NC}"
             cd ..
             rm -rf "$INSTALL_DIR"

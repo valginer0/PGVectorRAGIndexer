@@ -167,7 +167,11 @@ function Update-RepoRef {
 
     git show-ref --verify --quiet "refs/remotes/origin/$Ref"
     if ($LASTEXITCODE -eq 0) {
-        git pull origin $Ref 2>&1 | Out-Null
+        git pull --ff-only origin $Ref 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            # The branch history was rewritten: take the published state.
+            git reset --hard "refs/remotes/origin/$Ref" 2>&1 | Out-Null
+        }
         return ($LASTEXITCODE -eq 0)
     }
 
@@ -530,7 +534,11 @@ function Setup-Application {
             }
             git show-ref --verify --quiet "refs/remotes/origin/$ref"
             if ($LASTEXITCODE -eq 0) {
-                git pull origin $ref 2>&1 | Out-Null
+                git pull --ff-only origin $ref 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    # The branch history was rewritten: take the published state.
+                    git reset --hard "refs/remotes/origin/$ref" 2>&1 | Out-Null
+                }
                 if ($LASTEXITCODE -ne 0) {
                     exit 1
                 }

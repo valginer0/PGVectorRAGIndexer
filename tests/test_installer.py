@@ -654,7 +654,7 @@ def test_installer_ps1_honors_repo_ref_override_textually():
     assert 'Write-Host "  Backend source ref: $RepoRef" -ForegroundColor Cyan' in content
     assert 'git fetch origin 2>&1 | Out-Null' in content
     assert 'git show-ref --verify --quiet "refs/remotes/origin/$Ref"' in content
-    assert 'git pull origin $Ref 2>&1 | Out-Null' in content
+    assert 'git pull --ff-only origin $Ref 2>&1 | Out-Null' in content
 
 
 def test_installer_logic_logs_backend_image_textually():

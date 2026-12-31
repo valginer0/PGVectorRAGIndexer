@@ -193,3 +193,26 @@ def test_release_stamping_fails_if_either_marker_is_missing(tmp_path):
     assert result.returncode != 0
     assert "install.command: expected exactly one DEFAULT_REPO_REF marker" in result.stdout
     assert linux.read_bytes() == original
+
+
+@pytest.mark.parametrize("script", ["installer.sh", "bootstrap_desktop_app.sh"])
+def test_branch_install_updates_after_history_rewrite(tmp_path, installer_case, script):
+    repo, env, _ = installer_case
+    install = tmp_path / "install"
+    run("git", "clone", REPO_URL, str(install), cwd=tmp_path, env=env)
+    (install / "my-notes.txt").write_text("keep me\n")
+    (repo / "VERSION").write_text("9.9.5\n")
+    run("git", "commit", "-a", "--amend", "-m", "rewritten main tree", cwd=repo, env=env)
+    rewritten = run("git", "rev-parse", "HEAD", cwd=repo, env=env).stdout.strip()
+
+    source = (ROOT / script).read_text()
+    if script == "installer.sh":
+        run("bash", str(ROOT / script), "--install-dir", str(install), "--no-run", cwd=tmp_path, env=env)
+    else:
+        start = source.index("# Clone or update repository")
+        end = source.index("\nfi\n", source.index("Pull failed, removing")) + 4
+        update = 'set -e\nBRANCH=main GITHUB_REPO=valginer0/PGVectorRAGIndexer\n' + source[start:end]
+        run("bash", "-c", update, cwd=tmp_path, env={**env, "INSTALL_DIR": str(install)})
+
+    assert run("git", "rev-parse", "HEAD", cwd=install, env=env).stdout.strip() == rewritten
+    assert (install / "my-notes.txt").read_text() == "keep me\n"

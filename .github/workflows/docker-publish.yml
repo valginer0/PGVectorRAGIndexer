@@ -77,13 +77,14 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ github.event.inputs.image_tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.image_tag != '' }}
 
-      # Determine platforms: multi-platform for releases, amd64-only for dev builds
+      # Determine platforms: multi-platform for releases and for main, which publishes
+      # the "latest" image that installers pull; amd64-only for dev builds
       - name: Set build platforms
         id: platforms
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          if [[ "${{ github.ref }}" == refs/tags/v* || "${{ github.ref }}" == refs/heads/main ]]; then
             echo "platforms=linux/amd64,linux/arm64" >> $GITHUB_OUTPUT
-            echo "Building multi-platform for release tag"
+            echo "Building multi-platform for a release tag or main"
           else
             echo "platforms=linux/amd64" >> $GITHUB_OUTPUT
             echo "Building amd64-only for faster dev builds"

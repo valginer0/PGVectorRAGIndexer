@@ -39,7 +39,7 @@ MAIN_DOC_PATTERNS = [
     ]),
     ("docs/IMPLEMENTATION_TRACKER.md", [
         (r'^Last updated: \d{4}-\d{2}-\d{2} \(v[\d.]+\)', 'Last updated: {date} (v{full})'),
-        (r'shipping\*\* as of v[\d.]+', 'shipping** as of v{full}'),
+        (r'shipping\*\* as of v\d+(?:\.\d+)*', 'shipping** as of v{full}'),
     ]),
     # docs/internal/MONETIZATION_STRATEGY_V4.md is deliberately absent: V4 is a
     # frozen historical snapshot (V5 is the active strategy), so restamping its

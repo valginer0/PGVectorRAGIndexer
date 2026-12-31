@@ -37,6 +37,32 @@ without condition 1 is an unauthenticated API on the network.
 
 ## Results
 
+### v2.17.6 — Linux PASSED, Windows installer NOT YET INSTALLED, 2026-12-31
+
+**The check above has not been done for this release.** It needs the signed MSI
+installed on a Windows computer. So far the MSI has only been verified as a file.
+
+**Fresh Linux installation**, in a clean cloud container, with the published
+`install-linux.sh` and the published `2.17.6` image:
+
+| | Observed |
+|---|---|
+| Installation | 46 seconds with Docker present; `VERSION` 2.17.6; the installer added the missing `libxcb-cursor0` |
+| 1 | App on `ghcr.io/valginer0/pgvectorragindexer:2.17.6`, bound to loopback only |
+| 2 | Document endpoints → **200** for the desktop app, with no API key set |
+| 3 | Desktop app "RagVault v2.17.6" connected; Setup Wizard completed up to its last page |
+| Sample documents | 5 of 5 indexed in 17 seconds, including loading the language model |
+| Searches | **8 of 8** in a row returned 200 with the right passage first; no "Rate limit exceeded" (v2.17.5 refused 7 of 8) |
+
+The container's network blocked the language model's download, so its files were
+copied in. The download itself was not tested.
+
+**Signed MSI, checked as a file:** 12,345,344 bytes, SHA-256
+`07622a9264dcc899c4d6f5edac577066f87e722d5a1278d56f9d08ebfbceabae`,
+`signtool verify` passed, and the public download is identical.
+
+**Not tested:** installing or updating with the MSI on Windows, and a Mac by hand.
+
 ### v2.17.5 — PASSED, 2026-12-26
 
 **Tested on an UPGRADED install, not a fresh one.** Installed from the signed MSI

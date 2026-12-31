@@ -330,8 +330,11 @@ install_docker() {
     if [[ "$OS_TYPE" == "macos" ]]; then
         if check_homebrew; then
             show_info "Installing Docker Desktop via Homebrew..."
-            ask_for_password || return 1
-            if ! run_with_spinner "Installing Docker Desktop" brew install --cask docker-desktop; then
+            # Shown as it runs, without a spinner: Homebrew drops the saved
+            # password and asks for it again near the end of this step.
+            show_info "This takes a few minutes. When it asks for a password, type the one you"
+            show_info "use to log in to this computer. Nothing appears while you type."
+            if ! brew install --cask docker-desktop; then
                 show_error "Docker Desktop could not be installed"
                 show_info "Install it from https://docs.docker.com/get-docker/ and run this installer again"
                 return 1

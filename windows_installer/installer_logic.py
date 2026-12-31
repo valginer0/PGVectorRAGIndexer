@@ -3,6 +3,7 @@ PGVectorRAGIndexer Windows Installer - Logic
 Contains all installation functions: prerequisite checking, downloads, setup.
 """
 
+import locale
 import os
 import sys
 import re
@@ -86,6 +87,7 @@ class Installer:
         # State persistence file - use mapped folder if available (for Sandbox support)
         self.state_file = self._get_state_file_path()
         self.reboot_required = False
+        self.resumed_from_step = None  # Step this run continued from after a restart
         self.virtualization_failed = None  # Set to dict with manufacturer/bios info if VT check fails
 
     def _read_windows_user_env(self, name: str) -> str:
@@ -291,19 +293,39 @@ class Installer:
         if self._progress_callback:
             self._progress_callback(step, status)
     
-    def _run_command(self, cmd: str, shell: bool = True) -> tuple:
+    @staticmethod
+    def _decode(data: bytes) -> str:
+        """Decode a command's output. wsl.exe writes UTF-16, everything else
+        the console code page. Never raises: a byte outside the code page (as
+        in winget's progress bar) must not turn a success into a failure.
+        """
+        if b'\x00' in data:
+            return data.decode('utf-16-le', errors='replace').lstrip('\ufeff')
+        return data.decode(locale.getpreferredencoding(False), errors='replace')
+
+    def _run_command(self, cmd: str, shell: bool = True, timeout: int = 300) -> tuple:
         """Run a command and return (success, output)."""
         try:
-            result = subprocess.run(
+            # No keyboard: a command that asks a question must not wait for an
+            # answer nobody can give (this window has no console).
+            process = subprocess.Popen(
                 cmd,
                 shell=shell,
-                capture_output=True,
-                text=True,
-                timeout=300
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE
             )
-            return result.returncode == 0, result.stdout + result.stderr
-        except subprocess.TimeoutExpired:
-            return False, "Command timed out"
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                # Stop the programs the command started as well. While one of
+                # them lives, it holds the pipes and the wait never ends.
+                if sys.platform == 'win32':
+                    subprocess.run(f'taskkill /T /F /PID {process.pid}', shell=True,
+                                   stdin=subprocess.DEVNULL, capture_output=True)
+                process.kill()
+                return False, "Command timed out"
+            return process.returncode == 0, self._decode(stdout) + self._decode(stderr)
         except Exception as e:
             return False, str(e)
     
@@ -340,18 +362,27 @@ class Installer:
     def _check_virtualization_enabled(self) -> bool:
         """Check if hardware virtualization is enabled.
 
+        A running hypervisor (Hyper-V, WSL2, or the memory protection that many
+        Windows 11 computers have on from the factory) hides the processor's
+        virtualization support from Windows, so VirtualizationFirmwareEnabled
+        is then False. The hypervisor itself is the proof that it is enabled.
+
         Uses PowerShell Get-CimInstance (<1s) instead of 'systeminfo' (10-30s).
         Falls back to systeminfo if PowerShell fails.
         """
         success, output = self._run_command(
-            'powershell -Command "(Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled"'
+            'powershell -Command "(Get-CimInstance Win32_ComputerSystem).HypervisorPresent; '
+            '(Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled"'
         )
-        if success:
-            return output.strip().lower() == 'true'
+        if success and output.strip():
+            # One line for the hypervisor and one for each processor
+            return 'true' in output.lower().split()
 
         # Fallback: try systeminfo if PowerShell fails (e.g., restricted policy)
         success, output = self._run_command("systeminfo")
         if success:
+            if 'a hypervisor has been detected' in output.lower():
+                return True
             for line in output.split('\n'):
                 if 'virtualization' in line.lower() and 'firmware' in line.lower():
                     return 'yes' in line.lower()
@@ -402,7 +433,18 @@ class Installer:
         if not self._check_command("wsl"):
             return False
         success, output = self._run_command("wsl --status")
-        return success and "Default Version: 2" in output
+        # The words are translated on a non-English Windows, the number isn't
+        return success and re.search(r'[:\uff1a]\s*2\s*$', output, re.MULTILINE) is not None
+
+    def _install_wsl2(self) -> bool:
+        """Install WSL2 without a Linux distribution: Rancher Desktop brings its own."""
+        for cmd in ("wsl --install --no-distribution",
+                    "wsl --install --no-launch"):  # Older Windows 10 lacks the first option
+            success, output = self._run_command(cmd, timeout=900)
+            if success:
+                return True
+        self._log(f"WSL2 installation reported: {output.strip()[-300:]}", "warning")
+        return False
 
     def _check_docker_desktop_installed(self) -> bool:
         """Check if Docker Desktop is installed via file paths and registry.
@@ -635,19 +677,23 @@ class Installer:
         # Get updated PATH from registry
         try:
             import winreg
-            
-            # User PATH
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, 
-                               r"Environment", 0, winreg.KEY_READ) as key:
-                user_path, _ = winreg.QueryValueEx(key, "Path")
-            
-            # System PATH  
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                               r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
-                               0, winreg.KEY_READ) as key:
-                system_path, _ = winreg.QueryValueEx(key, "Path")
-            
-            os.environ['PATH'] = f"{user_path};{system_path}"
+
+            paths = []
+            for root, key_name in (
+                (winreg.HKEY_CURRENT_USER, r"Environment"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+            ):
+                try:
+                    with winreg.OpenKey(root, key_name, 0, winreg.KEY_READ) as key:
+                        value, _ = winreg.QueryValueEx(key, "Path")
+                except FileNotFoundError:
+                    continue  # A new user can have no PATH of their own
+                # The registry holds %SystemRoot%\system32 and the like. Left as
+                # they are, Windows finds neither its own tools nor winget.
+                paths.append(os.path.expandvars(value))
+
+            if paths:
+                os.environ['PATH'] = ";".join(paths)
         except Exception as e:
             self._log(f"Could not refresh PATH: {e}", "warning")
 
@@ -795,30 +841,45 @@ class Installer:
 
         self.reboot_required = True
 
+    @staticmethod
+    def _rdctl_path() -> str:
+        """Rancher Desktop's command line tool, or just its name if it isn't in the usual places."""
+        for path in (
+            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Rancher Desktop\resources\resources\win32\bin\rdctl.exe"),
+            os.path.expandvars(r"%PROGRAMFILES%\Rancher Desktop\resources\resources\win32\bin\rdctl.exe"),
+        ):
+            if os.path.exists(path):
+                return path
+        return "rdctl"
+
+    def _rancher_start_failed(self) -> bool:
+        """True if Rancher Desktop runs but reports that its Linux part failed to start."""
+        success, output = self._run_command(f'"{self._rdctl_path()}" api /v1/backend_state', timeout=30)
+        return success and re.search(r'"vmState"\s*:\s*"ERROR"', output) is not None
+
     def _start_runtime_helper(self) -> bool:
         """
         Helper to start Rancher Desktop or Docker Desktop.
         Ported from parity with legacy installer.ps1
         """
         # 1. Try rdctl (Rancher Desktop CLI)
-        rdctl_path = "rdctl" # Default to PATH
-        
-        # Check standard Windows paths (installer.ps1 logic)
-        potential_rdctl = [
-            os.path.expandvars(r"%LOCALAPPDATA%\Programs\Rancher Desktop\resources\resources\win32\bin\rdctl.exe"),
-            os.path.expandvars(r"%PROGRAMFILES%\Rancher Desktop\resources\resources\win32\bin\rdctl.exe"),
-        ]
-        for path in potential_rdctl:
-            if os.path.exists(path):
-                rdctl_path = path
-                break
-        
+        rdctl_path = self._rdctl_path()
+
+        # The app doesn't use Kubernetes, and downloading it makes the first
+        # start much longer. Leave it alone where Rancher Desktop was already
+        # in use: its owner may need it.
+        options = ""
+        # (Older versions keep their settings in APPDATA.)
+        settings = (r"%LOCALAPPDATA%\rancher-desktop\settings.json", r"%APPDATA%\rancher-desktop\settings.json")
+        if not any(os.path.exists(os.path.expandvars(path)) for path in settings):
+            options = " --kubernetes.enabled=false"
+
         try:
             # Match legacy script behavior: explicitly set engine to moby
             self._log(f"Attempting to start Rancher Desktop via {rdctl_path}...")
             # Use Popen to launch DETACHED so we don't block main thread forever
             # But we need to use 'start' command
-            cmd = f'"{rdctl_path}" start --container-engine moby'
+            cmd = f'"{rdctl_path}" start --container-engine.name moby{options}'
             subprocess.Popen(
                 cmd, 
                 shell=True,
@@ -899,9 +960,11 @@ class Installer:
         # Check if Python is already installed
         if self._check_command("python"):
             success, output = self._run_command("python --version")
-            if success:
+            if success and self._is_supported_python(output):
                 self._log(f"Python already installed: {output.strip()}", "success")
                 return True
+            if success:
+                self._log(f"{output.strip()} is too old for the app, installing a newer one", "info")
         
         # Try winget first
         if self._check_winget():
@@ -920,6 +983,12 @@ class Installer:
         self._log("Python installation failed", "error")
         return False
     
+    @staticmethod
+    def _is_supported_python(version_output: str) -> bool:
+        """The desktop app needs Python 3.10 or newer."""
+        match = re.search(r'Python (\d+)\.(\d+)', version_output)
+        return bool(match) and (int(match.group(1)), int(match.group(2))) >= (3, 10)
+
     def _install_python_direct(self) -> bool:
         """Install Python via direct download (fallback when WinGet unavailable)."""
         try:
@@ -1035,7 +1104,7 @@ class Installer:
             
             # Silent install with PATH option
             self._log("Running Git installer...", "info")
-            cmd = f'"{installer_path}" /VERYSILENT /NORESTART /NOCANCEL /SP- /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /COMPONENTS="icons,ext\\reg\\shellhere,assoc,assoc_sh"'
+            cmd = f'"{installer_path}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /COMPONENTS="icons,ext\\reg\\shellhere,assoc,assoc_sh"'
             
             # Run with progress feedback
             process = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -1162,10 +1231,15 @@ class Installer:
 
         # 6c. Check/install WSL2 (needed for Rancher Desktop)
         if not self._check_wsl2_enabled():
-            self._log("Installing WSL2 (required for Docker)...", "info")
-            self._run_command("wsl --install --no-launch")
-            self.request_reboot(resume_from_step=4)
-            return True  # State machine resumes after reboot
+            if self.resumed_from_step == 4:
+                # This restart was for WSL2. Asking for another one would go
+                # round in circles, so go on and let Rancher Desktop try.
+                self._log("Could not confirm that WSL2 is ready, continuing", "warning")
+            else:
+                self._log("Installing WSL2 (required for Docker)...", "info")
+                self._install_wsl2()
+                self.request_reboot(resume_from_step=4)
+                return True  # State machine resumes after reboot
 
         # 7. Install Rancher Desktop via winget
         if self._check_winget():
@@ -1260,6 +1334,9 @@ class Installer:
         """Start Docker/Rancher Desktop."""
         step = self.steps[4]
         self._update_progress(step, "Starting container runtime...")
+
+        # Rancher Desktop puts docker in PATH, but not for programs already running
+        self._refresh_path()
         
         # Check if already running
         success, _ = self._run_command("docker ps")
@@ -1274,11 +1351,21 @@ class Installer:
             # Wait up to 300 seconds (parity with legacy)
             start_time = time.time()
             last_log_time = start_time
+            retries = 2
             while time.time() - start_time < 300:
                 success, _ = self._run_command("docker ps")
                 if success:
                     self._log("Docker is ready!", "success")
                     return True
+
+                # The very first start can fail while Windows still sets up its
+                # Linux part. Starting again helps; waiting doesn't.
+                if retries and self._rancher_start_failed():
+                    retries -= 1
+                    self._log("Rancher Desktop didn't start correctly, starting it again...", "warning")
+                    self._run_command(f'"{self._rdctl_path()}" shutdown', timeout=60)
+                    self._start_runtime_helper()
+                    start_time = time.time()
                 
                 # Log progress every 15 seconds
                 current_time = time.time()
@@ -1290,6 +1377,12 @@ class Installer:
                 time.sleep(5)
             
             self._log("Docker failed to become ready in time", "error")
+            if self.resumed_from_step == 5:
+                # Restarting didn't help, so don't ask for the same thing forever
+                self._log("Open Rancher Desktop and wait until it says it is running. "
+                          "The first start downloads files and can take several minutes. "
+                          "Then click Retry.", "warning")
+                return False
             self._log("Taking too long? A system restart might fix this.", "warning")
             self.request_reboot()
             return False
@@ -1590,6 +1683,7 @@ class Installer:
                 resume_from_step = 5
             resume_from_step = max(1, min(resume_from_step, len(steps_functions)))
             start_index = resume_from_step - 1
+            self.resumed_from_step = resume_from_step
             if start_index > 0:
                 self._log(f"Skipping Steps 1-{start_index}", "info")
             self._log(f"Starting from Step {resume_from_step}: {self.steps[start_index].name}", "info")

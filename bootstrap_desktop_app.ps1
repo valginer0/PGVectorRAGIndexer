@@ -79,6 +79,15 @@ try {
     exit 1
 }
 
+# The app needs Python 3.10 or newer
+python -c "import sys; sys.exit(sys.version_info < (3, 10))"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "✗ ERROR: The app needs Python 3.10 or newer" -ForegroundColor Red
+    Write-Host "  Please install it from https://www.python.org/downloads/ and run this command again" -ForegroundColor Yellow
+    Read-Host "Press Enter to exit"
+    exit 1
+}
+
 # Check Git
 try {
     $gitVersion = git --version 2>&1

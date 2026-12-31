@@ -22,6 +22,7 @@ INSTALL_DIR="$HOME/PGVectorRAGIndexer"
 CHANNEL="prod"
 DRY_RUN=false
 NO_RUN=false
+SUDO_KEEPER=""
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -168,12 +169,32 @@ check_homebrew() {
     return 1
 }
 
+# Ask for the password here, where the question can be seen, and keep the
+# answer valid: Homebrew runs without a terminal and can't ask by itself.
+ask_for_password() {
+    if ! sudo -n true 2>/dev/null; then
+        show_info "Type the password you use to log in to this computer, then press Enter."
+        show_info "Nothing appears on the screen while you type."
+        if ! sudo -v; then
+            show_error "The password was not accepted, or this user is not an administrator"
+            return 1
+        fi
+    fi
+    if [[ -z "$SUDO_KEEPER" ]]; then
+        while kill -0 $$ 2>/dev/null && sudo -n -v; do sleep 30; done >/dev/null 2>&1 &
+        SUDO_KEEPER=$!
+    fi
+}
+
 install_homebrew() {
     show_info "Installing Homebrew (package manager)..."
-    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" </dev/null >/dev/null 2>&1 &
+    ask_for_password || return 1
+    local log
+    log=$(mktemp "${TMPDIR:-/tmp}/ragvault-homebrew.XXXXXX")
+    NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" </dev/null >"$log" 2>&1 &
     local pid=$!
-    spinner $pid "Installing Homebrew"
-    wait $pid
+    spinner $pid "Installing Homebrew and Apple's command line tools (5 to 15 minutes)"
+    wait $pid || true
     
     # Add Homebrew to PATH for this session
     if [[ "$OS_TYPE" == "macos" ]]; then
@@ -184,9 +205,12 @@ install_homebrew() {
     
     if check_homebrew; then
         show_success "Homebrew installed"
+        rm -f "$log"
         return 0
     else
-        show_error "Homebrew installation failed"
+        show_error "Homebrew installation failed. It reported:"
+        tail -n 5 "$log" | sed 's/^/      /'
+        show_info "Full report: $log"
         return 1
     fi
 }
@@ -233,7 +257,7 @@ install_python() {
     fi
     
     show_error "Python installation failed"
-    show_info "Please install Python 3.9+ manually"
+    show_info "Please install Python 3.10+ manually"
     return 1
 }
 
@@ -306,7 +330,12 @@ install_docker() {
     if [[ "$OS_TYPE" == "macos" ]]; then
         if check_homebrew; then
             show_info "Installing Docker Desktop via Homebrew..."
-            run_with_spinner "Installing Docker Desktop" brew install --cask docker
+            ask_for_password || return 1
+            if ! run_with_spinner "Installing Docker Desktop" brew install --cask docker-desktop; then
+                show_error "Docker Desktop could not be installed"
+                show_info "Install it from https://docs.docker.com/get-docker/ and run this installer again"
+                return 1
+            fi
             show_warning "Docker Desktop installed - please start it from Applications"
             show_info "After Docker starts, run this installer again"
             return 1
@@ -417,8 +446,9 @@ setup_application() {
     # Create virtual environment using uv
     if [ ! -d "venv" ]; then
         # uv venv creates a venv compliant with standard python
-        # Try finding a python version that uv can use
-        uv venv venv >/dev/null 2>&1 &
+        # The app needs Python 3.10. The one in Apple's command line tools is
+        # 3.9, so say so: uv then downloads a newer one if there is none.
+        uv venv --python '>=3.10' venv >/dev/null 2>&1 &
         local pid=$!
         spinner $pid "Creating virtual environment via uv"
         wait $pid
@@ -480,7 +510,7 @@ main() {
         detect_os
         echo ""
         echo -e "  ${CYAN}Would check/install:${NC}"
-        echo -e "    - Python 3.9+"
+        echo -e "    - Python 3.10+"
         echo -e "    - Git"
         echo -e "    - Docker"
         echo ""
@@ -504,7 +534,7 @@ main() {
     detect_os
     
     # Step 2: Check/Install Homebrew (macOS only)
-    show_step 2 "Checking package manager" "~1 minute"
+    show_step 2 "Checking package manager" "~1 minute, up to 15 if Homebrew is missing"
     if [[ "$OS_TYPE" == "macos" ]]; then
         if ! check_homebrew; then
             show_info "Homebrew not found - will install"
@@ -562,6 +592,10 @@ main() {
     echo -e "    (your indexed data stays in Docker; add -v after \"down\" to delete it too)"
     echo ""
     
+    if [[ -n "$SUDO_KEEPER" ]]; then
+        kill "$SUDO_KEEPER" 2>/dev/null || true
+    fi
+
     # Launch the app
     if [[ "$NO_RUN" != "true" ]]; then
         cd "$INSTALL_DIR"

@@ -95,7 +95,14 @@ elif command -v python &> /dev/null; then
     echo -e "✓ Found: ${GREEN}$PYTHON_VERSION${NC}"
 else
     echo -e "${RED}✗ ERROR: Python is not installed${NC}"
-    echo -e "${YELLOW}  Please install Python 3.9+ from https://www.python.org/downloads/${NC}"
+    echo -e "${YELLOW}  Please install Python 3.10+ from https://www.python.org/downloads/${NC}"
+    exit 1
+fi
+
+# Apple's command line tools bring 3.9, which the app can't run on
+if ! $PYTHON_CMD -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+    echo -e "${RED}✗ ERROR: The app needs Python 3.10 or newer${NC}"
+    echo -e "${YELLOW}  Please install it from https://www.python.org/downloads/ and run this command again${NC}"
     exit 1
 fi
 

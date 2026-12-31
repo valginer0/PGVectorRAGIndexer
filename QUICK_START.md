@@ -53,8 +53,8 @@ See the full [`CHANGELOG.md`](CHANGELOG.md) or [Releases page](https://github.co
 
 ### For macOS:
 1. Download [`install.command`](https://github.com/valginer0/PGVectorRAGIndexer/releases/latest/download/install.command)
-2. Double-click the file to run it
-3. Follow the terminal prompts
+2. Open Terminal and run: `bash ~/Downloads/install.command`
+3. Follow the prompts
 
 ### For Linux (Ubuntu/Fedora):
 1. Download [`install-linux.sh`](https://github.com/valginer0/PGVectorRAGIndexer/releases/latest/download/install-linux.sh)

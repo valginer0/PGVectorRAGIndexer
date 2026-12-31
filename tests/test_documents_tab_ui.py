@@ -275,3 +275,29 @@ def test_tree_marks_private_files(qapp):
     assert cell(1, COL_NAME, Qt.ToolTipRole) == "b.txt"
     icons = [cell(row, COL_NAME, Qt.DecorationRole).cacheKey() for row in range(3)]
     assert icons[0] != icons[1] == icons[2]
+
+
+def test_tree_can_start_loading_while_the_tab_is_built(qapp, monkeypatch):
+    """On macOS, attaching the model starts a load at once, before the constructor ends."""
+    from PySide6.QtWidgets import QTreeView
+
+    seen = []
+    set_model = QTreeView.setModel
+
+    def set_model_and_load(self, model):
+        set_model(self, model)
+        model.loading.emit("")
+
+    handler = DocumentsTab._on_tree_loading
+    monkeypatch.setattr(QTreeView, "setModel", set_model_and_load)
+    monkeypatch.setattr(
+        DocumentsTab, "_on_tree_loading",
+        lambda self, path: (handler(self, path), seen.append(self.status_label.text())),
+    )
+
+    class FakeApi:
+        def is_api_available(self):
+            return False
+
+    DocumentsTab(api_client=FakeApi())
+    assert "Loading tree..." in seen

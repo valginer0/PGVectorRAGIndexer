@@ -1,44 +1,42 @@
 Team and Organization Features
 
-PGVectorRAGIndexer offers three license tiers designed for different team sizes and needs.
+RagVault comes in three editions for different team sizes.
 
 Community Edition (Free)
 
-The Community edition is free with no time limit. It includes:
-- Full document indexing and search
-- Local Docker deployment
-- All core upload, search, and document management features
+The Community edition is free with no time limit for personal use, education, research and
+evaluation. It includes:
+- Full document indexing and search, with no limit on the number of documents
+- All document formats, including scanned pages (OCR)
+- The desktop app, folder search and the REST API
 - Single-user mode
 
 This edition is ideal for personal use or for evaluating the product before purchasing.
 
 Team Edition
 
-Team edition adds multi-user collaboration and administrative features:
-- Up to 5 users (with a 1-user grace zone)
-- Role-based access control (admin, editor, viewer)
-- API key management
-- Retention policy controls
-- Scheduled document folder watching
-- Remote backend support for shared team deployments
+The Team edition is for a small team sharing a single server:
+- Up to 5 users
+- One shared server with many desktop clients
+- Scheduled automatic indexing of folders
+- Users, roles and permissions, and private documents
+- Activity and audit log, with exports
+- Data retention policies
 
-Team edition costs $299/year. A license key is delivered by email after purchase.
+Team edition costs $499, paid once, for a license of about 10 years with all updates. The
+license key is delivered by email after purchase.
 
 Organization Edition
 
-Organization edition is designed for larger teams and enterprise deployments:
-- Up to 25 users
-- All Team features, plus:
-- SAML single sign-on (Okta, Azure AD, Google Workspace)
-- SCIM automatic user provisioning
-- Compliance report export
-- Activity audit log
-- Full admin console with user management, permissions, and key rotation
+The Organization edition has the same features as Team, for more people:
+- 25 users per license, and several licenses can be combined for more
+- Multiple server instances
 
-Organization edition costs $799/year.
+Organization edition costs $1,299 per license, paid once, also for about 10 years.
 
-The Admin Console
+Current prices and terms: https://www.ragvault.net/#pricing
 
-If you have a Team or Organization license, the Organization tab in the desktop app provides
-a full admin console where you can manage users, roles, API keys, and review server activity.
-All administrative actions are logged in the audit trail.
+The Organization Tab
+
+With a Team or Organization license, the Organization tab in the desktop app is where an
+administrator manages users, roles, API keys and licenses, and reviews server activity.

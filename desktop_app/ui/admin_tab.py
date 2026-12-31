@@ -2020,6 +2020,11 @@ class OrganizationTab(QWidget):
             show_retry=True,
         )
 
+    def showEvent(self, event):
+        """Look again when the tab is opened, in case a license was added."""
+        super().showEvent(event)
+        self._awaiting_backend_healthy_reprobe = True
+
     def on_backend_healthy(self):
         """Reprobe once when the health worker reports the backend is healthy again.
 
@@ -2086,10 +2091,10 @@ class OrganizationTab(QWidget):
         
         # Check if the auth issue was specifically an edition denial from the backend
         has_edition_denial = False
-        from desktop_app.utils.server_capabilities import _PROBES
+        from desktop_app.utils.server_capabilities import _PROBES, EDITION_DENIED_CODE
         for cap_name in _PROBES:
             result = self._caps.get_result(cap_name)
-            if result and getattr(result, "error_code", None) == "LIC_3006":
+            if result and getattr(result, "error_code", None) == EDITION_DENIED_CODE:
                 has_edition_denial = True
                 break
 
@@ -2102,6 +2107,11 @@ class OrganizationTab(QWidget):
                     "Organization Console features are available with a Team or Organization license.",
                     show_learn_more=True,
                 )
+                # This is the final answer, not a startup glitch. Without this,
+                # the health worker starts a new round of probes every 30s for
+                # as long as the free edition runs. Adding a license or opening
+                # this tab probes again.
+                self._awaiting_backend_healthy_reprobe = False
             self._schedule_auto_retry()
             return
 

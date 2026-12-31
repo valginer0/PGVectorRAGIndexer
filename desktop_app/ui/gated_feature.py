@@ -25,7 +25,7 @@ from desktop_app.ui.styles.theme import Theme
 logger = logging.getLogger(__name__)
 
 # Pricing page URL (same as edition.py, duplicated to avoid circular import)
-_PRICING_URL = "https://ragvault.net/pricing"
+_PRICING_URL = "https://www.ragvault.net/#pricing"
 
 
 class GatedFeatureWidget(QFrame):

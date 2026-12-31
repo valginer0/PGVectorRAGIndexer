@@ -505,6 +505,32 @@ class TestRefreshBehavior:
         assert org_tab._auto_retry_scheduled is False
         assert org_tab._auto_retry_attempts == 0
 
+    def test_community_edition_stops_probing(self, org_tab, api_client):
+        """The free edition must not use up the server's rate limit.
+
+        2.17.5 sent about 90 requests a minute for as long as the app ran, and
+        the customer's own searches were refused with "Rate limit exceeded".
+        """
+        denied = ProbeResult(status=CapabilityStatus.UNAUTHORIZED, status_code=403, error_code="LIC_3006")
+        with patch.object(api_client, "probe_endpoint", return_value=denied) as mock_probe, \
+             patch("desktop_app.ui.admin_tab.QTimer.singleShot"):
+            org_tab.probe_and_refresh()
+            while org_tab._auto_retry_scheduled:
+                org_tab._auto_retry_probe()
+            used_at_start = mock_probe.call_count
+            for _ in range(20):  # 20 health checks, each after the 30s cooldown
+                org_tab._last_reprobe_ts = float("-inf")
+                org_tab.on_backend_healthy()
+
+            assert used_at_start <= org_tab.MAX_AUTO_RETRY_ATTEMPTS + 1
+            assert mock_probe.call_count == used_at_start
+
+            # Opening the tab looks again, for a license added on the server.
+            from PySide6.QtGui import QShowEvent
+            org_tab.showEvent(QShowEvent())
+            org_tab.on_backend_healthy()
+            assert mock_probe.call_count == used_at_start + 1
+
     def test_manual_refresh_cancels_scheduled_auto_retry(self, org_tab, api_client):
         """Manual refresh should clear any pending auto-retry marker before reprobe."""
         org_tab._auto_retry_scheduled = True

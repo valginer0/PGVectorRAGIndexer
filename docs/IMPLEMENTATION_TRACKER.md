@@ -8,7 +8,7 @@ Last updated: 2026-12-31 (v2.17.6)
 
 ## Current State
 
-All roadmap features are **implemented and shipping** as of v2.17.6 The codebase includes:
+All roadmap features are **implemented and shipping** as of v2.17.6. The codebase includes:
 
 - **Server**: Modular FastAPI routers (11 domain routers + `/me` identity endpoint), Alembic migrations (001–018), pgvector search, structured JSON logging, `/health` system metrics, **automatic pg_dump backups with auto-recovery**
 - **Desktop**: Qt6 app with `APIClient` facade (10 domain clients), controller pattern (Settings), analytics, watched folders, **Organization Console** (7 sub-panels with server capability detection, admin write operations, permission-aware UI gating), **Manage tab restore from backup file**

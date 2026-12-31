@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.17.6] - 2026-12-31
+
 ### Fixed
 - **Searches failed with "Rate limit exceeded" in the free edition.** The app
   asked the server again and again whether the Team features were available,

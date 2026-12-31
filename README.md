@@ -1,4 +1,4 @@
-# PGVectorRAGIndexer v2.17.5
+# PGVectorRAGIndexer v2.17.6
 ![MCP Compatible](https://img.shields.io/badge/MCP-compatible-blue)
 
 **RagVault** — Self-hosted, privacy-first document search for individuals and organizations. Index PDFs, Word and Excel documents, presentations, text files, web content, and scanned documents. Find information using keywords or natural-language semantic search. Your documents stay on your own infrastructure.
@@ -111,9 +111,9 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ---
 
-## 🋹 What's New in v2.17.5
+## 🋹 What's New in v2.17.6
 
-### 🆕 Latest Fixes (v2.17.5)
+### 🆕 Latest Fixes (v2.17.6)
 
 - **✅ Search Works Right Away in the Free Edition**: The app no longer uses up the server's request limit by itself, which made searches fail with "Rate limit exceeded".
 - **✅ Quick Start Without Internet**: The first search after a start no longer waits over a minute for huggingface.co. The language model that is already on your computer is used.
@@ -1053,8 +1053,8 @@ All development is maintained exclusively by PIVARO LLC to ensure code quality a
 
 
 
-**Version**: 2.17.5  
-**Last Updated**: 2026-12-26  
+**Version**: 2.17.6  
+**Last Updated**: 2026-12-31  
 **Status**: Production Ready ✅
 
 

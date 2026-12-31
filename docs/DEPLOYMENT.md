@@ -55,10 +55,10 @@ PGVectorRAGIndexer supports two deployment modes:
 ### Linux / macOS
 
 ```bash
-# One-line install
-curl -fsSL https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/main/server-setup.sh | bash
+# One-line install. Prints the API key that the desktop apps need: save it.
+curl -fsSL https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/main/server-setup.sh | bash -s -- --generate-key
 
-# Or with options
+# Or from a clone, with options
 bash server-setup.sh --port 8000 --generate-key
 ```
 
@@ -66,6 +66,8 @@ bash server-setup.sh --port 8000 --generate-key
 
 ```bash
 # From inside WSL2
+git clone https://github.com/valginer0/PGVectorRAGIndexer.git
+cd PGVectorRAGIndexer
 bash server-setup-wsl.sh --port 8000 --generate-key
 ```
 
@@ -92,7 +94,7 @@ curl -fsSL https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/main/b
 ### Windows (PowerShell)
 
 ```powershell
-.\bootstrap_desktop_app.ps1 -RemoteBackend "http://your-server:8000"
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/valginer0/PGVectorRAGIndexer/main/bootstrap_desktop_app.ps1))) -RemoteBackend "http://your-server:8000"
 ```
 
 ### Manual Configuration

@@ -1151,7 +1151,7 @@ class Installer:
             self._log(f"  1. Restart and press {bios_key} to enter BIOS", "info")
             self._log(f"  2. Navigate to: {menu_path}", "info")
             self._log(f"  3. Set to 'Enabled', then Save & Exit", "info")
-            self._log(f"Full guide: ragvault.net/enable-virtualization#{manufacturer.lower()}", "info")
+            self._log(f"Full guide: www.ragvault.net/enable-virtualization.html#{manufacturer.lower()}", "info")
             # Store info for GUI dialog
             self.virtualization_failed = {
                 'manufacturer': manufacturer,

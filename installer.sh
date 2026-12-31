@@ -366,7 +366,10 @@ setup_application() {
                 git fetch --no-tags "$repo_url" "refs/tags/$RELEASE_TAG" &&
                 git checkout --detach FETCH_HEAD) >/dev/null &
         else
-            (cd "$INSTALL_DIR" && git reset --hard HEAD && git pull origin "$BRANCH") >/dev/null 2>&1 &
+            # If the branch history was rewritten, take the published state.
+            (cd "$INSTALL_DIR" && git reset --hard HEAD &&
+                { git pull --ff-only origin "$BRANCH" ||
+                    { git fetch origin "$BRANCH" && git reset --hard FETCH_HEAD; }; }) >/dev/null 2>&1 &
         fi
         pid=$!
         spinner "$pid" "Updating repository"

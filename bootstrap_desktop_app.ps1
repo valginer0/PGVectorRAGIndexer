@@ -51,7 +51,11 @@ function Update-RepoRef {
 
     git show-ref --verify --quiet "refs/remotes/origin/$Ref"
     if ($LASTEXITCODE -eq 0) {
-        git pull origin $Ref
+        git pull --ff-only origin $Ref
+        if ($LASTEXITCODE -ne 0) {
+            # The branch history was rewritten: take the published state.
+            git reset --hard "refs/remotes/origin/$Ref"
+        }
         return ($LASTEXITCODE -eq 0)
     }
 

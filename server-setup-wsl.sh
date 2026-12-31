@@ -90,7 +90,11 @@ else
     if [ -d "$PROJECT_DIR/.git" ]; then
         echo -e "  Updating existing clone..."
         cd "$PROJECT_DIR"
-        git pull origin main 2>/dev/null || true
+        # If the history of main was rewritten, move to the published state.
+        # --keep refuses to overwrite local edits.
+        git pull --ff-only origin main 2>/dev/null ||
+            { [ "$(git branch --show-current)" = main ] &&
+                git fetch origin main 2>/dev/null && git reset --keep FETCH_HEAD; } || true
     else
         echo -e "  Cloning repository..."
         git clone "https://github.com/valginer0/PGVectorRAGIndexer.git" "$PROJECT_DIR"

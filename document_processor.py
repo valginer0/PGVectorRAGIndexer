@@ -1032,21 +1032,23 @@ class SpreadsheetLoader(DocumentLoader):
     def _rows_to_documents(rows: List[List[Any]], label: str, source_uri: str) -> List[Document]:
         """One document per row, each value with its column name."""
         rows = [[str(cell).strip() for cell in row] for row in rows]
-        # The column names come first, except for a title or notes above the table.
-        # They are in the first row that names over half of the columns in use. Single
-        # wide rows, such as one with a remark far to the right, don't add columns.
-        # If most columns have no name at all, this takes the first full row instead.
-        table = [row for row in rows if sum(map(bool, row)) > 1]
-        filled = Counter(i for row in table or rows for i, cell in enumerate(row) if cell)
-        used = {i for i, count in filled.items() if count > len(table) / 2} or set(filled)
+        filled = [[i for i, cell in enumerate(row) if cell] for row in rows]
 
-        def has_names(row: List[str]) -> bool:
-            names = sum(1 for i in used if i < len(row) and row[i])
-            # In a table of two columns, the corner above the row names is often empty
-            return names > len(used) / 2 or (len(used) == 2 and names == 1 and not row[0])
+        def first_names(columns: int) -> int:
+            # The column names come first, except for a title or notes above the table.
+            # In a table of two columns, the corner above the row names is often empty.
+            enough = columns // 2 + 1
+            return next(
+                i for i, cells in enumerate(filled)
+                if len(cells) >= enough or (cells and enough == 2 and not rows[i][0])
+            )
 
-        fullest = max(range(len(rows)), key=lambda i: sum(map(bool, rows[i])))
-        header_index = next((i for i, row in enumerate(rows) if has_names(row)), fullest)
+        header_index = first_names(max(map(len, filled)))
+        # If the rows that look most alike start above that one, they are the table, and
+        # it is only a row with a remark far to the right.
+        alike = Counter(tuple(cells) for cells in filled if len(cells) > 2).most_common(1)
+        if alike and alike[0][1] > 1 and list(alike[0][0]) in filled[:header_index]:
+            header_index = first_names(len(alike[0][0]))
         header = rows[header_index]
 
         def document(text: str, row_index: int) -> Document:

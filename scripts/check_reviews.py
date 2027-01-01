@@ -49,6 +49,13 @@ def is_code(path):
     return not path.endswith(".md") and path != "VERSION"
 
 
+def changed_files(commit, folder="."):
+    """All files it changes, except those with nothing but a new version number."""
+    lines = run("git", "-C", str(folder), "diff-tree", "--root", "--no-commit-id", "--numstat", "-r", "-m",
+                "-I", '^__version__ = "[0-9.]+"$', commit).splitlines()
+    return [line.split("\t")[2] for line in lines]
+
+
 def seen_by_codex(number, head):
     if any(r["user"]["login"] == CODEX and r["commit_id"] == head
            for r in pages(f"{REPO}/pulls/{number}/reviews")):
@@ -80,8 +87,7 @@ def gemini_labels(since):
 def missing_reviews(start, end):
     pulls, problems = {}, []
     for commit in run("git", "rev-list", f"{start}..{end}").split():
-        files = run("git", "diff-tree", "--no-commit-id", "--name-only", "-r", "-m", commit).split("\n")
-        if not any(is_code(f) for f in files if f):
+        if not any(is_code(f) for f in changed_files(commit)):
             continue
         merged = [p for p in api(f"{REPO}/commits/{commit}/pulls") if p["merged_at"]]
         if not merged:

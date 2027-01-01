@@ -1,4 +1,5 @@
 import base64
+import subprocess
 
 import pytest
 
@@ -38,7 +39,7 @@ def github(monkeypatch):
 
     monkeypatch.setattr(check_reviews, "api", api)
     monkeypatch.setattr(
-        check_reviews, "run", lambda *c: "c1\n" if "rev-list" in c else answers["files"] + "\n"
+        check_reviews, "run", lambda *c: "c1\n" if "rev-list" in c else "1\t1\t" + answers["files"] + "\n"
     )
     return answers
 
@@ -89,6 +90,27 @@ def test_code_without_a_pull_request_is_reported(github):
 def test_documents_need_no_review(github):
     github.update(files="README.md", reviews=[], gemini=[])
     assert missing() == ""
+
+
+def test_a_new_version_number_needs_no_review(tmp_path):
+    """A release can be started again after its version commit."""
+    def git(*command):
+        return subprocess.run(
+            ["git", "-C", str(tmp_path), "-c", "user.name=a", "-c", "user.email=a", *command],
+            check=True, stdout=subprocess.PIPE,
+        )
+
+    git("init", "-q")
+    for text, expected in [
+        ('__version__ = "1.0"\n', None),
+        ('__version__ = "1.1"\n', []),
+        ('__version__ = "1.2"\nprint()\n', ["app.py"]),
+    ]:
+        (tmp_path / "app.py").write_text(text)
+        git("add", "-A")
+        git("commit", "-q", "-m", "a")
+        if expected is not None:
+            assert check_reviews.changed_files("HEAD", tmp_path) == expected
 
 
 @pytest.mark.parametrize("script", ["release.sh", "release-lite.sh"])

@@ -1019,14 +1019,13 @@ class SpreadsheetLoader(DocumentLoader):
 
         lines = re.split(r"[\r\n]+", unquoted)  # splitlines() also cuts at other characters
 
-        def score(separator: str) -> Tuple[int, int]:
-            # The separator that splits the most lines into the usual number of columns
-            # or more. A list inside one column, such as a,red;green, doesn't split
-            # the header.
-            widths = Counter(line.count(separator) + 1 for line in lines)
-            del widths[1]
-            _, usual = max(((count, width) for width, count in widths.items()), default=(0, 0))
-            return sum(count for width, count in widths.items() if width >= usual), usual
+        def score(separator: str) -> Tuple[int, int, int]:
+            # The real separator is in every line of the table. One inside the values,
+            # as in a,red;green or 1,5;2,5, is missing at least in the column names.
+            # If that doesn't decide it: the most lines with the same number of columns.
+            widths = Counter(line.count(separator) + 1 for line in lines if separator in line)
+            usual = max(((count, width) for width, count in widths.items()), default=(0, 0))
+            return (sum(widths.values()), *usual)
 
         separator = max(",;\t|", key=score)
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=separator))

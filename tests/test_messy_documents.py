@@ -114,6 +114,12 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
     assert text_of(processor, tmp_path / "a.csv").count("name: Ann, notes: red") == 2
 
 
+def test_csv_with_missing_last_values(processor, tmp_path):
+    rows = "Ann,red;green,x\n" * 2 + "Cat,red;green;blue\nDog,red;green;blue;yellow\n"
+    (tmp_path / "a.csv").write_text("name,notes,extra\n" + rows)
+    assert "name: Dog, notes: red;green;blue;yellow" in text_of(processor, tmp_path / "a.csv")
+
+
 def test_csv_with_semicolons_and_decimal_commas(processor, tmp_path):
     (tmp_path / "a.csv").write_text("item;price;tax\n" + "Nail;1,5;2,5\n" * 60 + "Bolt;2,5;3,5;note\n" * 2)
     assert "item: Nail, price: 1,5, tax: 2,5" in text_of(processor, tmp_path / "a.csv")

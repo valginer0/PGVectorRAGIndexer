@@ -91,6 +91,16 @@ def test_csv_with_lists_inside_a_column(processor, tmp_path, notes):
     assert text_of(processor, tmp_path / "a.csv").count(expected) == 60
 
 
+def test_csv_without_a_header_and_with_quoted_lists(processor, tmp_path):
+    (tmp_path / "a.csv").write_text('Ann,"red;green;blue"\n' * 60)
+    assert "Ann: Ann, red;green;blue: red;green;blue" in text_of(processor, tmp_path / "a.csv")
+
+
+def test_tab_separated_file_with_json(processor, tmp_path):
+    (tmp_path / "a.csv").write_text('name\tnotes\n' + 'Ann\t["red","green"]\n' * 2)
+    assert "name: Ann, notes: [" in text_of(processor, tmp_path / "a.csv")
+
+
 def test_csv_with_semicolons_and_decimal_commas(processor, tmp_path):
     (tmp_path / "a.csv").write_text("item;price;tax\n" + "Nail;1,5;2,5\n" * 60)
     assert "item: Nail, price: 1,5, tax: 2,5" in text_of(processor, tmp_path / "a.csv")

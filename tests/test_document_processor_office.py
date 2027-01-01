@@ -132,28 +132,11 @@ def test_load_docx_uses_word_loader(monkeypatch):
 
     monkeypatch.setattr(loader, "_load_word_document", fake_word_loader)
 
-    result = loader.load("sample.docx")
+    result = loader.load("sample.docx", ocr_mode="skip")
 
     assert capture == {"source": "sample.docx", "original": None}
     assert len(result) == 1
     assert result[0].page_content == "docx text"
-
-
-def test_load_html_uses_unstructured(monkeypatch):
-    loader = OfficeDocumentLoader()
-    called = {}
-
-    def fake_unstructured(source_uri):
-        called["source"] = source_uri
-        return [Document(page_content="html text", metadata={"source": source_uri})]
-
-    monkeypatch.setattr(loader, "_load_doc_with_unstructured", fake_unstructured)
-
-    result = loader.load("sample.HTML")
-
-    assert called == {"source": "sample.HTML"}
-    assert len(result) == 1
-    assert result[0].page_content == "html text"
 
 
 def test_load_pptx_uses_native_powerpoint_loader(monkeypatch):

@@ -323,3 +323,26 @@ secret_folder/
         assert ignore_file in paths
         assert len(patterns) == 2
         assert "*.log" in patterns
+
+
+def test_file_without_readable_text_is_pointed_out(upload_tab):
+    upload_tab.selected_files = [Path("/docs/scan.pdf"), Path("/docs/letter.pdf")]
+
+    upload_tab.on_file_finished(0, True, "[WARNING]No readable text was found in this file.")
+    upload_tab.on_file_finished(1, True, "Upload successful (1.0s)")
+
+    assert "scan.pdf: No readable text was found" in upload_tab.log_text.toPlainText()
+    assert "Success: 2" in upload_tab.stats_label.text()
+    assert "Without all their text: 1" in upload_tab.stats_label.text()
+
+
+def test_folder_includes_spreadsheets_and_names_what_it_leaves_out(upload_tab, tmp_path):
+    for name in ("prices.xlsx", "clients.CSV", "letter.rtf", "mail.msg", "old.rtf", "~$open.docx", ".hidden"):
+        (tmp_path / name).touch()
+
+    found = {path.name for path in upload_tab._find_supported_files(tmp_path)}
+    upload_tab._log_left_out_files(tmp_path)
+
+    assert found == {"prices.xlsx", "clients.CSV"}
+    assert "3 file(s)" in upload_tab.log_text.toPlainText()
+    assert ".rtf (2), .msg (1)" in upload_tab.log_text.toPlainText()

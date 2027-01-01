@@ -189,3 +189,20 @@ async def test_min_score_hides_weaker_results(search):
 
 async def test_min_score_keeps_the_exact_reference(search):
     assert await search("RW-2026-0203", min_score=0.85) == ["in-name", "in-text", "near-1"]
+
+
+def test_shows_the_passage_with_the_number(tmp_path):
+    """In a long price list, the other rows are closer in meaning."""
+    adapter = BackendLanceDBAdapter(str(tmp_path / "prices"), embedding_dimension=4)
+    rows = [(f"HX-{4000 + i}-B gasket", 0.9) for i in range(20)] + [("ZK-77/409-R impeller", 0.1)]
+    adapter.upsert_document(
+        document_id="prices", source_uri="/docs/prices.pdf", doc_metadata={},
+        aggregated_text="\n".join(text for text, _ in rows),
+        chunks=[(i, text, _vector(similarity), {}) for i, (text, similarity) in enumerate(rows)],
+    )
+    adapter.rebuild_fts_index()
+
+    found = adapter.search_parent_child("ZK-77/409-R", _vector(1.0))
+
+    assert found[0]["text_content"] == "ZK-77/409-R impeller"
+    assert [row["has_reference"] for row in found] == [True, False, False]

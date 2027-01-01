@@ -4,6 +4,7 @@ Upload tab for selecting and uploading documents with full path preservation.
 
 import logging
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Optional
 
@@ -28,6 +29,7 @@ class UploadTab(QWidget):
     """Tab for uploading documents."""
     SUPPORTED_EXTENSIONS = {
         '.txt', '.md', '.markdown', '.pdf', '.doc', '.docx', '.pptx', '.html',
+        '.xlsx', '.csv', '.yaml', '.yml',
         '.png', '.jpg', '.jpeg', '.tiff', '.tif', '.bmp'  # OCR-enabled image formats
     }
 
@@ -40,6 +42,7 @@ class UploadTab(QWidget):
         self.upload_started_at: Optional[float] = None
         self.success_count = 0
         self.failure_count = 0
+        self.warning_count = 0
         self.failed_uploads: list[dict] = []
         self.encrypted_pdfs: list[str] = []  # Track encrypted PDFs for display
         
@@ -274,7 +277,7 @@ class UploadTab(QWidget):
             QMessageBox.warning(
                 self,
                 "No Files Found",
-                f"No supported files found in:\n{folder_path}\n\nSupported: TXT, MD, PDF, DOC, DOCX, PPTX, HTML"
+                f"No supported files found in:\n{folder_path}\n\nSupported: TXT, MD, YAML, PDF, DOC, DOCX, PPTX, XLSX, CSV, HTML and images"
             )
             return
         
@@ -299,6 +302,7 @@ class UploadTab(QWidget):
             self.file_path_label.setStyleSheet("color: #10b981; padding: 10px; background: #1f2937; border-radius: 5px; border: 1px solid #10b981; font-weight: bold;")
             self.upload_btn.setEnabled(True)
             self.log(f"Folder selected: {count} files found in {folder_path}")
+            self._log_left_out_files(folder)
             self.stats_label.setVisible(False)
             self.view_errors_btn.setVisible(False)
             self._update_last_indexed(folder_path)
@@ -340,6 +344,7 @@ class UploadTab(QWidget):
         # Reset stats
         self.success_count = 0
         self.failure_count = 0
+        self.warning_count = 0
         self.failed_uploads = []
         self.stats_label.setText("Starting upload...")
         self.stats_label.setStyleSheet("color: #6366f1; font-weight: bold;")
@@ -376,7 +381,12 @@ class UploadTab(QWidget):
         
         if success:
             self.success_count += 1
-            self.log(f"✓ File {index + 1} uploaded successfully")
+            if message.startswith("[WARNING]"):
+                name = Path(self.selected_files[index]).name
+                self.warning_count += 1
+                self.log(f"⚠️ {name}: {message[len('[WARNING]'):]}")
+            else:
+                self.log(f"✓ File {index + 1} uploaded successfully")
         else:
             self.failure_count += 1
             
@@ -413,7 +423,7 @@ class UploadTab(QWidget):
             })
         
         # Update stats label
-        self.stats_label.setText(f"Success: {self.success_count} | Failed: {self.failure_count}")
+        self.stats_label.setText(f"Success: {self.success_count} | Failed: {self.failure_count}{self._warning_note()}")
         if self.failure_count > 0:
             self.stats_label.setStyleSheet("color: #ef4444; font-weight: bold;") # Red if any failures
             self.view_errors_btn.setVisible(True)
@@ -436,7 +446,7 @@ class UploadTab(QWidget):
         if was_cancelled:
             self.log(f"⚠️ Upload CANCELLED (processed {self.success_count} of {total} files)")
         else:
-            self.log(f"✓ All uploads completed! (Success: {self.success_count}, Failed: {self.failure_count})")
+            self.log(f"✓ All uploads completed! (Success: {self.success_count}, Failed: {self.failure_count}{self._warning_note()})")
         if self.upload_started_at is not None:
             elapsed = time.perf_counter() - self.upload_started_at
             self.log(f"Total time: {self._format_elapsed(elapsed)}")
@@ -518,6 +528,26 @@ class UploadTab(QWidget):
                 if not path.name.startswith('~$'):
                     files.append(path)
         return files
+
+    def _warning_note(self) -> str:
+        if not self.warning_count:
+            return ""
+        return f" | Without all their text: {self.warning_count} (see the log)"
+
+    def _log_left_out_files(self, folder: Path) -> None:
+        """Say which files in the folder can't be indexed, so none is missed unnoticed."""
+        left_out = Counter(
+            path.suffix.lower() or "no extension"
+            for path in folder.rglob('*')
+            if path.is_file()
+            and path.suffix.lower() not in self.SUPPORTED_EXTENSIONS
+            and not path.name.startswith(('~$', '.'))
+        )
+        if left_out:
+            types = ", ".join(f"{ext} ({count})" for ext, count in left_out.most_common(8))
+            if len(left_out) > 8:
+                types += " and others"
+            self.log(f"⚠️ {sum(left_out.values())} file(s) of types that can't be indexed are left out: {types}")
 
     def load_document_types(self) -> None:
         """Populate the document type combo from the API."""

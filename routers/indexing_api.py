@@ -153,6 +153,13 @@ def _remove_temp_file(temp_path: Optional[str]) -> None:
             logger.warning(f"Failed to clean up temp file {temp_path}: {e}")
 
 
+def _without_temp_name(message: str, temp_path: Optional[str], name: str) -> str:
+    """Name the user's own file in an error message, not our temporary copy."""
+    if not temp_path:
+        return message
+    return message.replace(temp_path, name).replace(os.path.basename(temp_path), name)
+
+
 def _index_uploaded_file(
     *,
     idx: Any,
@@ -258,7 +265,8 @@ def _index_uploaded_file(
             status='success',
             document_id=processed_doc.document_id,
             source_uri=processed_doc.source_uri,
-            chunks_indexed=len(chunks_data)
+            chunks_indexed=len(chunks_data),
+            message=processed_doc.metadata.get('extraction_warning')
         )
     finally:
         _remove_temp_file(temp_path)
@@ -286,6 +294,8 @@ async def upload_and_index(
     source = custom_source_uri or file.filename or "upload"
     run_id = start_run(trigger="upload", source_uri=source)
     temp_path = None
+    parsed_path = None
+    shown_name = os.path.basename(file.filename or "upload")
     try:
         # Create temporary file with original extension
         suffix = os.path.splitext(file.filename)[1] if file.filename else '.tmp'
@@ -352,6 +362,7 @@ async def upload_and_index(
         # From here on the work is synchronous and slow, and the background job
         # owns the temporary file.
         job_temp_path, temp_path = temp_path, None
+        parsed_path = job_temp_path
         return await run_in_indexing_worker(
             _index_uploaded_file,
             idx=idx,
@@ -389,12 +400,12 @@ async def upload_and_index(
 
         raise_api_error(
             ErrorCode.ENCRYPTED_PDF,
-            message=str(e),
+            message=_without_temp_name(str(e), parsed_path, shown_name),
             details={"source_uri": source}
         )
     except (UnsupportedFormatError, DocumentProcessingError) as e:
         from errors import raise_api_error, ErrorCode
-        error_message = str(e) if str(e) else ""
+        error_message = _without_temp_name(str(e), parsed_path, shown_name)
 
         # Check if this is an OCR mode "only" skip (not an error, just skipped)
         if error_message.startswith("Skipped:"):
@@ -425,7 +436,7 @@ async def upload_and_index(
         logger.error(f"Upload and index failed: {e}")
         raise_api_error(
             ErrorCode.DOCUMENT_PROCESSING_FAILED,
-            message=f"Upload and index failed: {str(e)}",
+            message=f"Upload and index failed: {_without_temp_name(str(e), parsed_path, shown_name)}",
             details={"source_uri": source}
         )
     finally:

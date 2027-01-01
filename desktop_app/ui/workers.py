@@ -208,7 +208,7 @@ class UploadWorker(QThread):
                 
                 # Upload (use needs_force_reindex which is True if hash/type mismatch detected)
                 file_start_time = time.perf_counter()
-                self.api_client.upload_document(
+                result = self.api_client.upload_document(
                     file_path=file_path,
                     custom_source_uri=full_path,
                     force_reindex=needs_force_reindex,
@@ -224,7 +224,11 @@ class UploadWorker(QThread):
                     time_str = f"{file_elapsed:.1f}s"
                 else:
                     time_str = f"{file_elapsed/60:.1f}m"
-                self.file_finished.emit(i, True, f"Upload successful ({time_str})")
+                warning = result.get("message") if isinstance(result, dict) else None
+                if warning and result.get("status") == "success":
+                    self.file_finished.emit(i, True, f"[WARNING]{warning}")
+                else:
+                    self.file_finished.emit(i, True, f"Upload successful ({time_str})")
                 
             except Exception as e:
                 error_msg = str(e)
@@ -248,6 +252,10 @@ class UploadWorker(QThread):
                 if not is_encrypted and "403" in str(e):
                     if "encrypted" in error_msg.lower() or "password" in error_msg.lower():
                         is_encrypted = True
+                
+                # The API client passes on the message only
+                if file_path.suffix.lower() == ".pdf" and "pdf is password-protected" in error_msg.lower():
+                    is_encrypted = True
                 
                 if is_encrypted:
                     error_msg = f"[ENCRYPTED_PDF]{full_path}|{error_msg}"

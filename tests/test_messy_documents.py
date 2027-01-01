@@ -1,0 +1,302 @@
+"""Documents as small offices really have them: scans, odd exports, part numbers."""
+
+import io
+import shutil
+import zipfile
+
+import openpyxl
+import pytest
+from docx import Document as DocxDocument
+from docx.oxml import parse_xml
+from PIL import Image, ImageDraw, ImageFont
+from pypdf import PdfReader, PdfWriter
+
+import document_processor
+from document_processor import (
+    DocumentProcessor,
+    EncryptedPDFError,
+    LoaderError,
+    PDFDocumentLoader,
+)
+
+W = (
+    'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+    'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+)
+needs_tesseract = pytest.mark.skipif(
+    not (document_processor.OCR_AVAILABLE and shutil.which("tesseract") and shutil.which("pdftoppm")),
+    reason="needs Tesseract and Poppler",
+)
+
+
+@pytest.fixture(scope="module")
+def processor():
+    return DocumentProcessor()
+
+
+def text_of(processor, path, **kwargs):
+    return "\n".join(processor.process(str(path), **kwargs).get_chunk_texts())
+
+
+def page_image(*lines):
+    image = Image.new("RGB", (1240, 1600), "white")
+    draw = ImageDraw.Draw(image)
+    for index, line in enumerate(lines):
+        draw.text((120, 150 + 90 * index), line, font=ImageFont.load_default(size=46), fill="black")
+    return image
+
+
+def scan_pdf(*pages):
+    data = io.BytesIO()
+    pages[0].save(data, "PDF", save_all=True, append_images=list(pages[1:]), resolution=150)
+    return PdfReader(data)
+
+
+# --- Spreadsheets ---
+
+def test_every_sheet_is_read_and_keeps_leading_zeros(processor, tmp_path):
+    book = openpyxl.Workbook()
+    book.active.append(["Dept", "Budget"])
+    book.active.append(["Sales", 50000])
+    sheet = book.create_sheet("Inventory")
+    sheet.append(["SKU", "Item"])
+    sheet.append(["00932", "Copper kettle"])
+    book.save(tmp_path / "book.xlsx")
+
+    text = text_of(processor, tmp_path / "book.xlsx")
+
+    assert "Dept: Sales, Budget: 50000" in text
+    assert "Sheet Inventory, Row 1: SKU: 00932, Item: Copper kettle" in text
+
+
+def test_title_above_the_table_is_not_taken_for_column_names(processor, tmp_path):
+    (tmp_path / "a.csv").write_text("Report of 2026-12-01\n\nName,City\nEudora Vance,Salem\n")
+
+    text = text_of(processor, tmp_path / "a.csv")
+
+    assert "Report of 2026-12-01" in text
+    assert "Row 1: Name: Eudora Vance, City: Salem" in text
+
+
+def test_csv_saved_by_european_excel(processor, tmp_path):
+    (tmp_path / "a.csv").write_bytes("Kunde;Zip;Betrag\nMüller;02139;1,50\n".encode("cp1252"))
+
+    assert "Kunde: Müller, Zip: 02139, Betrag: 1,50" in text_of(processor, tmp_path / "a.csv")
+
+
+def test_csv_row_longer_than_its_column_names(processor, tmp_path):
+    (tmp_path / "a.csv").write_text('Name,City\n"Renn, Tobias",Dayton,extra\n')
+
+    assert "Name: Renn, Tobias, City: Dayton, Column 3: extra" in text_of(processor, tmp_path / "a.csv")
+
+
+def test_table_with_an_empty_corner(processor, tmp_path):
+    (tmp_path / "a.csv").write_text(",Amount\nSalem,410\nDayton,82\n")
+
+    assert "Column 1: Dayton, Amount: 82" in text_of(processor, tmp_path / "a.csv")
+
+
+# --- Word ---
+
+def test_word_text_outside_the_main_paragraphs(processor, tmp_path):
+    doc = DocxDocument()
+    doc.sections[0].header.paragraphs[0].text = "Matter No. GR-2026-0457"
+    doc.add_paragraph("Before the table")
+    table = doc.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "Senior consultant"
+    table.cell(0, 1).text = "$215"
+    table.cell(0, 1).add_table(1, 1).cell(0, 0).text = "Surcharge $48"
+    paragraph = doc.add_paragraph("After the table ")._p
+    paragraph.append(parse_xml(f'<w:ins {W}><w:r><w:t>inserted</w:t></w:r></w:ins>'))
+    paragraph.append(parse_xml(f'<w:del {W}><w:r><w:delText>deleted</w:delText></w:r></w:del>'))
+    box = '<w:txbxContent><w:p><w:r><w:t>In a box</w:t></w:r></w:p></w:txbxContent>'
+    paragraph.append(parse_xml(
+        f'<w:r {W}><mc:AlternateContent><mc:Choice Requires="wps">{box}</mc:Choice>'
+        f'<mc:Fallback>{box}</mc:Fallback></mc:AlternateContent></w:r>'
+    ))
+    doc.save(tmp_path / "a.docx")
+
+    text = text_of(processor, tmp_path / "a.docx", ocr_mode="skip")
+
+    assert "GR-2026-0457" in text
+    assert "Senior consultant\t$215 Surcharge $48" in text
+    assert text.index("Before the table") < text.index("$215") < text.index("After the table inserted")
+    assert "deleted" not in text
+    assert text.count("In a box") == 1
+
+
+def test_word_footnotes(processor, tmp_path):
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
+
+    doc = DocxDocument()
+    doc.add_paragraph("Fees apply")
+    notes = f'<w:footnotes {W}><w:footnote><w:p><w:r><w:t>Except Tamarack</w:t></w:r></w:p></w:footnote></w:footnotes>'
+    part = Part(
+        PackURI("/word/footnotes.xml"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+        notes.encode(), doc.part.package,
+    )
+    doc.part.relate_to(
+        part, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes"
+    )
+    doc.save(tmp_path / "a.docx")
+
+    assert "Except Tamarack" in text_of(processor, tmp_path / "a.docx", ocr_mode="skip")
+
+
+def test_word_merged_cell_is_not_repeated(processor, tmp_path):
+    doc = DocxDocument()
+    table = doc.add_table(rows=1, cols=3)
+    table.cell(0, 0).merge(table.cell(0, 2)).text = "Merged"
+    doc.save(tmp_path / "a.docx")
+
+    assert text_of(processor, tmp_path / "a.docx", ocr_mode="skip").count("Merged") == 1
+
+
+# --- Other formats ---
+
+def test_web_page_needs_no_download(processor, tmp_path):
+    (tmp_path / "a.html").write_text(
+        "<title>Hours</title><style>p{}</style><p>The <b>Salt</b>marsh branch</p>"
+        "<table><tr><td>Mon</td><td>7:45</td></tr></table><script>var a</script>"
+    )
+
+    assert text_of(processor, tmp_path / "a.html") == "Hours\nThe Saltmarsh branch\nMon\t7:45"
+
+
+def test_windows_text_keeps_its_punctuation(processor, tmp_path):
+    (tmp_path / "a.txt").write_bytes("Café — “Noiret”".encode("cp1252"))
+    (tmp_path / "b.txt").write_bytes("Zoë — Łódź".encode("utf-16"))
+
+    assert text_of(processor, tmp_path / "a.txt") == "Café — “Noiret”"
+    assert text_of(processor, tmp_path / "b.txt") == "Zoë — Łódź"
+
+
+# --- Files that can't be read are explained ---
+
+@pytest.mark.parametrize("name", ["a.txt", "a.pdf", "a.docx", "a.xlsx", "a.csv", "a.jpg"])
+def test_empty_file(processor, tmp_path, name):
+    (tmp_path / name).touch()
+
+    with pytest.raises(LoaderError, match="empty"):
+        processor.process(str(tmp_path / name))
+
+
+def test_damaged_and_locked_office_files(processor, tmp_path):
+    (tmp_path / "a.docx").write_bytes(b"PK\x03\x04 cut off")
+    (tmp_path / "b.xlsx").write_bytes(bytes.fromhex("d0cf11e0a1b11ae1") + bytes(600))
+
+    with pytest.raises(LoaderError, match="damaged"):
+        processor.process(str(tmp_path / "a.docx"))
+    with pytest.raises(LoaderError, match="password-protected"):
+        processor.process(str(tmp_path / "b.xlsx"))
+
+
+# --- PDF ---
+
+def typed_pdf(tmp_path, user_password):
+    """A PDF with typed text, locked with the given password."""
+    writer = PdfWriter()
+    page = writer.add_blank_page(612, 792)
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 72 700 Td (The Everglade account holds eighteen thousand dollars as of today) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): DictionaryObject({
+        NameObject("/F1"): DictionaryObject({
+            NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        })
+    })})
+    writer.encrypt(user_password, "owner")
+    path = tmp_path / "typed.pdf"
+    writer.write(path)
+    return path
+
+
+def test_pdf_that_only_restricts_printing_is_read(processor, tmp_path):
+    assert "Everglade" in text_of(processor, typed_pdf(tmp_path, ""))
+
+
+def test_pdf_that_needs_a_password_is_refused(processor, tmp_path):
+    with pytest.raises(EncryptedPDFError):
+        processor.process(str(typed_pdf(tmp_path, "secret")))
+
+
+def mixed_pdf(tmp_path):
+    """A typed cover page and a scanned page."""
+    writer = PdfWriter(clone_from=typed_pdf(tmp_path, ""))
+    writer.add_page(scan_pdf(page_image("Osterhaus contract", "Penalty 2750 dollars")).pages[0])
+    writer.write(tmp_path / "mixed.pdf")
+    return tmp_path / "mixed.pdf"
+
+
+def test_only_the_scanned_pages_of_a_mixed_pdf_go_to_ocr(processor, tmp_path, monkeypatch):
+    pages = []
+    monkeypatch.setattr(document_processor, "OCR_AVAILABLE", True)
+    monkeypatch.setattr(
+        PDFDocumentLoader, "_ocr_page",
+        staticmethod(lambda _path, page: pages.append(page) or "Scanned words"),
+    )
+
+    text = text_of(processor, mixed_pdf(tmp_path))
+
+    assert pages == [2]
+    assert "Everglade" in text and "Scanned words" in text
+    assert "Scanned words" not in text_of(processor, mixed_pdf(tmp_path), ocr_mode="skip")
+
+
+def test_unread_scanned_page_is_reported(processor, tmp_path, monkeypatch):
+    def fail(_path, _page):
+        raise RuntimeError("timeout")
+
+    monkeypatch.setattr(document_processor, "OCR_AVAILABLE", True)
+    monkeypatch.setattr(PDFDocumentLoader, "_ocr_page", staticmethod(fail))
+
+    document = processor.process(str(mixed_pdf(tmp_path)))
+
+    assert document.metadata["extraction_warning"] == "Scanned pages that could not be read: 2."
+    assert "Everglade" in document.get_chunk_texts()[0]
+
+
+# --- Real OCR ---
+
+@needs_tesseract
+def test_scanned_pages_sideways_and_behind_a_cover(processor, tmp_path):
+    assert "Osterhaus" in text_of(processor, mixed_pdf(tmp_path))
+
+    lines = ["Equipment rental contract", "Renter: Quillfeather Bakery", "Return it to the warehouse"]
+    page_image(*lines).rotate(90, expand=True).save(tmp_path / "side.jpg")
+    assert "Quillfeather" in text_of(processor, tmp_path / "side.jpg")
+
+
+@needs_tesseract
+def test_every_page_of_a_fax(processor, tmp_path):
+    pages = [page_image("Sender Fennimore"), page_image("Allergy cashew nuts"), page_image("")]
+    pages[0].save(tmp_path / "fax.tiff", save_all=True, append_images=pages[1:])
+
+    document = processor.process(str(tmp_path / "fax.tiff"))
+
+    text = "\n".join(document.get_chunk_texts())
+    assert "Fennimore" in text and "cashew" in text
+    assert "1 of 3 pages" in document.metadata["extraction_warning"]
+
+
+@needs_tesseract
+def test_scan_pasted_into_word(processor, tmp_path):
+    page_image("Received by Clementine").save(tmp_path / "scan.png")
+    doc = DocxDocument()
+    doc.add_picture(str(tmp_path / "scan.png"))
+    doc.save(tmp_path / "a.docx")
+
+    assert "Clementine" in text_of(processor, tmp_path / "a.docx")
+
+
+@needs_tesseract
+def test_picture_without_text_is_reported(processor, tmp_path):
+    Image.new("RGB", (900, 900), "green").save(tmp_path / "a.jpg")
+
+    document = processor.process(str(tmp_path / "a.jpg"))
+
+    assert document.metadata["extraction_warning"] == document_processor.NO_TEXT_WARNING

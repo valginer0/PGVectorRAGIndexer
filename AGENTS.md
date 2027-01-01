@@ -14,6 +14,14 @@ side-effect, and the final website/asset verification
 (`scripts/verify_release.sh`). The two STOP points in that file are
 mandatory.
 
+## Changing how documents are read
+
+- One change of behaviour per pull request, applied only to the files that
+  need it. Put it behind a check of the actual defect (shadow, grain, angle).
+- Add the new kind of file to `tests/test_ocr_benchmark.py`, and never lower a
+  number there just to get green.
+- Have OpenAI and Gemini review it (phase 1 of the release procedure).
+
 ## Module-specific instructions
 
 Read the local file before editing that directory — each covers gotchas

@@ -1044,10 +1044,10 @@ class SpreadsheetLoader(DocumentLoader):
             )
 
         header_index = first_names(max(map(len, filled)))
-        # If the rows that look most alike start above that one, they are the table, and
-        # it is only a row with a remark far to the right.
+        # If the table has already begun above that one, it is only a row with a remark
+        # far to the right. A single row above it can be a title.
         alike = Counter(tuple(cells) for cells in filled if len(cells) > 2).most_common(1)
-        if alike and alike[0][1] > 1 and list(alike[0][0]) in filled[:header_index]:
+        if alike and filled[:header_index].count(list(alike[0][0])) > 1:
             header_index = first_names(len(alike[0][0]))
         header = rows[header_index]
 

@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **RagVault could not be installed on many new Windows PCs.** The installer
+  stopped with "Hardware virtualization is disabled in BIOS" although it was on,
+  or asked for a restart again and again because it did not recognize WSL2. It
+  also lost track of tools it had just installed, and could wait forever for a
+  command. If Rancher Desktop's first start fails, the installer starts it again
+- **On a new Mac the installer seemed to hang**: its progress line covered the
+  password question. It now asks for the password first and explains why. The
+  app could not start on the Python 3.9 that comes with Apple's tools, so the
+  installers now require Python 3.10 and download it if it is missing
+- The guides told Mac users to double-click install.command, which macOS
+  refuses. They now give the line to type in Terminal
+- An error in the Documents tab when the app first started on a Mac
 - **On Linux a purchased license key could not be activated** ("Permission
   denied"). Docker had created the license folder as root before the app used
   it. The setup scripts and the app now create it first, and the app replaces an
@@ -24,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scanned every 6 hours instead
 
 ### Changed
+- Rancher Desktop, where the Windows installer newly installs it, starts without
+  Kubernetes, which RagVault doesn't use
 - Installing or removing a license key on the server needs an administrator's
   API key when API keys are on. Before, any key worked, but only from inside the
   server's container

@@ -13,8 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The step that evens out shadows in phone photos caused it. RagVault now reads
   such pictures both with and without that step and keeps the better result,
   so a page that needs both takes longer
-- **Large CSV files with semicolons or decimal commas inside a column** could be
-  split in the wrong places in 2.17.8, so values lost their column names
 
 ## [2.17.8] - 2027-01-01
 

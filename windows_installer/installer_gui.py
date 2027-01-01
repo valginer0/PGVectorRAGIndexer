@@ -486,8 +486,16 @@ class InstallerGUI:
         )
         close_btn.pack()
 
+    def _bring_to_front(self):
+        """Show the window again: Rancher Desktop opens in front of it."""
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(1000, lambda: self.root.attributes("-topmost", False))
+
     def _installation_complete(self):
         """Handle successful installation."""
+        self._bring_to_front()
         self._update_progress_bar(100)
         self.step_label.config(text="✨ Installation Complete!", fg=COLORS['success'])
         self._log("Installation completed successfully!", "success")
@@ -504,6 +512,7 @@ class InstallerGUI:
     
     def _installation_failed(self):
         """Handle failed installation."""
+        self._bring_to_front()
         self.step_label.config(text="Installation Failed", fg=COLORS['error'])
         self._log("Installation failed. Check the log above for details.", "error")
         self.install_btn.config(

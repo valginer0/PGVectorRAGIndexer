@@ -1,5 +1,5 @@
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 from unittest.mock import patch
 
 from desktop_app.utils.docker_manager import DockerManager
@@ -148,3 +148,59 @@ def test_stop_containers_uses_compose_env_file(monkeypatch, tmp_path):
     assert success is True
     assert message == "Containers stopped successfully"
     mock_run.assert_called_once_with(["down"], timeout=60)
+
+
+def _start_with(manager, results, rdctl="rdctl.exe"):
+    statuses = [(False, False)] + [(True, True)] * 10
+    with patch.object(manager, "check_daemon_connection", return_value=(True, "")), \
+         patch.object(manager, "get_container_status", side_effect=statuses), \
+         patch.object(manager, "_rdctl_path", return_value=rdctl), \
+         patch.object(manager, "start_runtime", return_value=(True, "")) as mock_start, \
+         patch.object(manager, "_run_docker_command") as mock_docker, \
+         patch.object(manager, "_run_compose_command", side_effect=results) as mock_run, \
+         patch("desktop_app.utils.docker_manager.time.sleep", return_value=None):
+        result = manager.start_containers()
+    shutdowns = [call.args[0] for call in mock_docker.call_args_list]
+    return result, mock_run.call_count, shutdowns, mock_start.call_count
+
+
+REFUSED = CompletedProcess(["docker"], 1, stdout="", stderr="Error response from daemon: invalid volume specification: 'C:\\Users\\x'")
+STARTED = CompletedProcess(["docker"], 0, stdout="", stderr="")
+
+
+def test_rancher_is_restarted_when_a_folder_path_is_refused(tmp_path):
+    (success, _), calls, shutdowns, starts = _start_with(DockerManager(tmp_path), [REFUSED, STARTED])
+
+    assert success is True
+    assert calls == 2
+    assert shutdowns == [["rdctl.exe", "shutdown"]]
+    assert starts == 1
+
+
+def test_refused_folder_path_without_rancher_is_reported(tmp_path):
+    (success, message), calls, shutdowns, _ = _start_with(DockerManager(tmp_path), [REFUSED], rdctl="")
+
+    assert success is False
+    assert "invalid volume specification" in message
+    assert calls == 1
+    assert shutdowns == []
+
+
+def test_start_containers_reports_other_errors_at_once(tmp_path):
+    failed = CompletedProcess(["docker"], 1, stdout="", stderr="port is already allocated")
+
+    (success, message), calls, shutdowns, _ = _start_with(DockerManager(tmp_path), [failed])
+
+    assert success is False
+    assert "port is already allocated" in message
+    assert calls == 1
+    assert shutdowns == []
+
+
+def test_slow_docker_is_explained(tmp_path):
+    manager = DockerManager(tmp_path)
+    with patch.object(manager, "_run_docker_command", side_effect=TimeoutExpired(["docker", "info"], 30)):
+        connected, message = manager.check_daemon_connection()
+
+    assert connected is False
+    assert "wait a minute" in message

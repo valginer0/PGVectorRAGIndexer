@@ -233,15 +233,54 @@ class TestInstallerLogic(unittest.TestCase):
             (True, "sha256:abc123\n"),  # app image exists
             (True, "sha256:def456\n"),  # db image exists
         ]
-        mock_stream.return_value = False
+        mock_stream.side_effect = [False, True]
 
         result = self.installer._step_pull_images()
 
         self.assertTrue(result)
         compose_base = f'docker compose --file "docker-compose.yml" --env-file "{mock_env_file.return_value}"'
-        mock_stream.assert_called_once_with(f"{compose_base} pull")
+        self.assertEqual(
+            [call.args[0] for call in mock_stream.call_args_list],
+            [f"{compose_base} pull", f"{compose_base} up -d"]
+        )
         mock_run.assert_any_call(f"docker images -q {self.installer.app_image}")
         mock_remove.assert_called_once_with(mock_env_file.return_value)
+
+    def _start_containers_with(self, errors, rdctl_exists=True):
+        """Run _start_containers; each item of errors is one failed start's output."""
+        pending = list(errors)
+
+        def stream(cmd, output=None):
+            if not pending:
+                return True
+            output.append(pending.pop(0))
+            return False
+
+        with patch.object(self.installer, '_run_command_stream', side_effect=stream), \
+             patch.object(self.installer, '_restart_rancher') as restart, \
+             patch('installer_logic.os.path.exists', return_value=rdctl_exists), \
+             patch('installer_logic.time.sleep'):
+            return self.installer._start_containers("docker compose"), restart.call_count
+
+    def test_rancher_is_restarted_when_it_refuses_a_folder(self):
+        refused = "Error response from daemon: invalid volume specification: 'C:\\Users\\x'"
+        self.assertEqual(self._start_containers_with([refused]), (True, 1))
+        self.assertEqual(self._start_containers_with([refused] * 4), (False, 3))
+        self.assertEqual(self._start_containers_with([refused], rdctl_exists=False), (True, 0))
+
+    def test_containers_are_started_again_after_another_failure(self):
+        self.assertEqual(self._start_containers_with(["dependency failed to start"]), (True, 0))
+
+    @patch('installer_logic.time.sleep')
+    def test_server_that_never_starts_is_reported(self, mock_sleep):
+        """The installation ends, but says that the server is not running."""
+        messages = []
+        self.installer._log = lambda message, level="info": messages.append((level, message))
+        with patch.object(self.installer, '_run_command_stream', side_effect=lambda cmd, output=None: cmd.endswith("pull")), \
+             patch.object(self.installer, '_write_compose_env_file', return_value='missing.env'), \
+             patch('installer_logic.os.chdir'):
+            self.assertTrue(self.installer._step_pull_images())
+        self.assertTrue(any(level == "warning" and "did not start" in text for level, text in messages))
 
     # =======================================================================
     # Docker Detection Improvement Tests

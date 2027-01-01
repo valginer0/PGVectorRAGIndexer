@@ -1462,7 +1462,7 @@ class Installer:
     # Step 7: Pull Docker Images
     # =========================================================================
 
-    def _run_command_stream(self, cmd: str, shell: bool = True) -> bool:
+    def _run_command_stream(self, cmd: str, shell: bool = True, output: Optional[list] = None) -> bool:
         """Run command and stream output to log (real-time feedback)."""
         try:
             process = subprocess.Popen(
@@ -1484,6 +1484,8 @@ class Installer:
                     # Filter out purely progress bars if they look messy, 
                     # but typically docker output is fine.
                     self._log(cleaned_line, "info")
+                    if output is not None:
+                        output.append(cleaned_line)
             
             process.wait()
             return process.returncode == 0
@@ -1512,30 +1514,62 @@ class Installer:
         self._log("(This will only download new data if an update is available)", "info")
 
         try:
-            success = self._run_command_stream(f"{compose_base} pull")
-            if success:
-                self._log("Images pulled. Applying updates...", "info")
-                success = self._run_command_stream(f"{compose_base} up -d")
-
-            if success:
-                self._log("Images checked/updated successfully", "success")
-                return True
-            else:
+            pulled = self._run_command_stream(f"{compose_base} pull")
+            if not pulled:
                 # Check if we at least have local images as a fallback
                 app_ok, app_out = self._run_command(f"docker images -q {self.app_image}")
                 db_ok, db_out = self._run_command("docker images -q pgvector/pgvector:pg16-trixie")
-                
-                if app_ok and app_out.strip() and db_ok and db_out.strip():
-                    self._log("Pull failed (offline?), but local images found. Proceeding...", "warning")
-                    return True
-                
-                self._log("Error: Could not pull images and no local images found.", "error")
-                return False
+                if not (app_ok and app_out.strip() and db_ok and db_out.strip()):
+                    self._log("Error: Could not pull images and no local images found.", "error")
+                    return False
+                self._log("Pull failed (offline?), but local images found. Proceeding...", "warning")
+
+            self._log("Starting RagVault's server...", "info")
+            if self._start_containers(compose_base):
+                self._log("RagVault's server is running", "success")
+            else:
+                self._log("RagVault's server did not start. Restart the computer, open the app "
+                          "and answer Yes when it asks to start the containers.", "warning")
+            return True
         finally:
             try:
                 os.remove(env_file)
             except OSError:
                 pass
+
+    def _restart_rancher(self) -> bool:
+        """Restart Rancher Desktop and wait until Docker answers again."""
+        self._run_command(f'"{self._rdctl_path()}" shutdown', timeout=120)
+        time.sleep(5)
+        self._start_runtime_helper()
+        deadline = time.time() + 300
+        while time.time() < deadline:
+            time.sleep(10)
+            if self._run_command("docker ps", timeout=30)[0]:
+                return True
+        return False
+
+    def _start_containers(self, compose_base: str, attempts: int = 4) -> bool:
+        """
+        Start the containers, trying again when it fails.
+
+        Rancher Desktop sometimes starts without translating the paths of shared
+        folders. Docker then refuses them ("invalid volume specification"). That
+        lasts until Rancher Desktop is started again.
+        """
+        for attempt in range(1, attempts + 1):
+            output = []
+            if self._run_command_stream(f"{compose_base} up -d", output=output):
+                return True
+            if attempt == attempts:
+                break
+            if "invalid volume specification" in "\n".join(output) and os.path.exists(self._rdctl_path()):
+                self._log("Rancher Desktop can't share folders yet. Starting it again (about a minute)...", "info")
+                self._restart_rancher()
+            else:
+                self._log("Not started yet. Trying again in 15 seconds...", "info")
+                time.sleep(15)
+        return False
 
     # =========================================================================
     # Step 8: Finalize

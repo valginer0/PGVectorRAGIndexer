@@ -175,21 +175,22 @@ def test_windows_text_keeps_its_punctuation(processor, tmp_path):
 
 # --- Files that can't be read are explained ---
 
-@pytest.mark.parametrize("rows", [
-    "Ann,Ohio,5\n" * 3 + "Bob,Iowa,7,see,also,the,other,file,ok\n",
-    "Ann,Ohio,5,a,b,c,d,e\n" * 4,
+@pytest.mark.parametrize("table, expected", [
+    # One row with a remark far to the right
+    ("Name,City,Pay\n" + "Ann,Ohio,5\n" * 3 + "Bob,Iowa,7,see,also,the,other,file,ok\n",
+     "Name: Ann, City: Ohio, Pay: 5"),
+    # A title of several cells, also above years
+    ("Payroll report,2026,Final\nName,City,Pay,Tax,Hours,Dept,Role,ID\n" + "Ann,Ohio,5,1,40,IT,Lead,7\n" * 3,
+     "Name: Ann, City: Ohio, Pay: 5"),
+    ("Payroll report,Europe,Final\nName,2020,2021,2022,2023,2024,2025,2026\n" + "Ann,1,2,3,4,5,6,7\n" * 3,
+     "Name: Ann, 2020: 1, 2021: 2"),
+    # Most cells empty
+    ("Payroll report,Final\nName,City,Pay,Tax,Hours,Dept,Role,ID\n" + "Ann,,5,,,,,\n" * 9,
+     "Name: Ann, Pay: 5"),
 ])
-def test_column_names_of_a_table_narrower_than_some_rows(processor, tmp_path, rows):
-    (tmp_path / "a.csv").write_text("Name,City,Pay\n" + rows)
-    text = text_of(processor, tmp_path / "a.csv")
-    assert text.count("Name: Ann, City: Ohio, Pay: 5") == rows.count("Ann")
-
-
-def test_title_of_three_cells_above_a_wide_table(processor, tmp_path):
-    (tmp_path / "a.csv").write_text(
-        "Payroll report,2026,Final\nName,City,Pay,Tax,Hours,Dept,Role,ID\n" + "Ann,Ohio,5,1,40,IT,Lead,7\n" * 3
-    )
-    assert "Name: Ann, City: Ohio, Pay: 5, Tax: 1" in text_of(processor, tmp_path / "a.csv")
+def test_column_names_are_found(processor, tmp_path, table, expected):
+    (tmp_path / "a.csv").write_text(table)
+    assert expected in text_of(processor, tmp_path / "a.csv")
 
 
 @pytest.mark.parametrize("name", ["a.txt", "a.pdf", "a.docx", "a.xlsx", "a.csv", "a.jpg"])

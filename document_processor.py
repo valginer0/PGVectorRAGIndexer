@@ -1032,21 +1032,21 @@ class SpreadsheetLoader(DocumentLoader):
     def _rows_to_documents(rows: List[List[Any]], label: str, source_uri: str) -> List[Document]:
         """One document per row, each value with its column name."""
         rows = [[str(cell).strip() for cell in row] for row in rows]
-        widths = [sum(1 for cell in row if cell) for row in rows]
         # The column names come first, except for a title or notes above the table.
-        # In a table of two columns, the corner above the row names is often empty.
-        # One row with notes far to the right says nothing about the table, so the
-        # usual width counts.
-        usual = Counter(w for w in widths if w > 1).most_common(1)
-        enough = (usual[0][0] if usual else 1) // 2 + 1
-        header_index = next(
-            i for i, width in enumerate(widths)
-            if width >= enough or (width and enough == 2 and not rows[i][0])
-        )
-        # If that row has numbers, it is data, and most columns have no name: then
-        # the first row with three names or more has the names.
-        if enough > 3 and any(re.match(r"[-$€£(]?\d", cell) for cell in rows[header_index]):
-            header_index = next(i for i, width in enumerate(widths) if width >= 3)
+        # They are in the first row that names over half of the columns in use. Single
+        # wide rows, such as one with a remark far to the right, don't add columns.
+        # If most columns have no name at all, this takes the first full row instead.
+        table = [row for row in rows if sum(map(bool, row)) > 1]
+        filled = Counter(i for row in table or rows for i, cell in enumerate(row) if cell)
+        used = {i for i, count in filled.items() if count > len(table) / 2} or set(filled)
+
+        def has_names(row: List[str]) -> bool:
+            names = sum(1 for i in used if i < len(row) and row[i])
+            # In a table of two columns, the corner above the row names is often empty
+            return names > len(used) / 2 or (len(used) == 2 and names == 1 and not row[0])
+
+        fullest = max(range(len(rows)), key=lambda i: sum(map(bool, rows[i])))
+        header_index = next((i for i, row in enumerate(rows) if has_names(row)), fullest)
         header = rows[header_index]
 
         def document(text: str, row_index: int) -> Document:

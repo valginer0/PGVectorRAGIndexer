@@ -37,6 +37,33 @@ without condition 1 is an unauthenticated API on the network.
 
 ## Results
 
+### v2.17.8 — PASSED, 2027-01-01
+
+**Fresh installations and an update**, on clean GitHub machines, from the signed MSI
+of the release page (12,349,440 bytes, SHA-256
+`00c762f050f9c1809bf9644033dc3180dca03ea62beee1daf10e69ce4c07afaa`, signature valid and
+timestamped) and the published `install.command` and `2.17.8` image.
+
+| | Observed |
+|---|---|
+| Fresh Windows, 3 started | **2 of 2 finished runs worked**: server healthy, desktop app opened. The third gave no result: GitHub lost contact with the machine, cause unknown |
+| Windows update from v2.17.7 | The sample document and its 13 chunks were kept; server on 2.17.8; desktop app v2.17.8 opened with "API: Ready". In a first run the test script itself stopped before opening the app |
+| Fresh Mac (Apple silicon) | Installation completed; the app's code loads. These machines cannot run Docker, so no server |
+| 1 | App on `ghcr.io/valginer0/pgvectorragindexer:2.17.8`, bound to `127.0.0.1:8000` only |
+| 2 | Uploads and searches worked with no `X-API-Key` header |
+| 3 | Desktop app v2.17.8 connected |
+
+**Messy documents**, which 2.17.7 read only in part: on Windows, the scanned page of a
+PDF with a typed cover and the second sheet of an Excel file were both found by search.
+In a cloud container, the published image found all the checked text in every invented
+file except the `.rtf` one, which is not a supported type.
+
+The restart during the Windows setup was simulated by starting the setup again.
+
+**Not tested:** a real restart, the Windows SmartScreen warning, the server on a Mac, and
+an update of a large existing library. Files indexed before 2.17.8 need Force Reindex to
+gain text that older versions left out.
+
 ### v2.17.6 — PASSED, 2026-12-31
 
 **On Windows, tested on an UPGRADED install, not a fresh one.** Installed over

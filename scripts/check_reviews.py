@@ -50,9 +50,12 @@ def is_code(path):
 
 
 def changed_files(commit, folder="."):
-    """All files it changes, except those with nothing but a new version number."""
-    lines = run("git", "-C", str(folder), "diff-tree", "--root", "--no-commit-id", "--numstat", "-r", "-m",
-                "-I", '^__version__ = "[0-9.]+"$', commit).splitlines()
+    """All files it changes, except those with nothing but a new version number.
+
+    For a merge: what it brings in, not what the main branch gained meanwhile.
+    """
+    lines = run("git", "-C", str(folder), "diff-tree", "--root", "--no-commit-id", "--numstat", "-r",
+                "--diff-merges=first-parent", "-I", '^__version__ = "[0-9.]+"$', commit).splitlines()
     return [line.split("\t")[2] for line in lines]
 
 

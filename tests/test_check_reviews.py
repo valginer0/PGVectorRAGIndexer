@@ -112,6 +112,15 @@ def test_a_new_version_number_needs_no_review(tmp_path):
         if expected is not None:
             assert check_reviews.changed_files("HEAD", tmp_path) == expected
 
+    # A branch with documents only, started before the last change to the code
+    git("checkout", "-q", "-b", "documents", "HEAD~1")
+    (tmp_path / "README.md").write_text("a")
+    git("add", "-A")
+    git("commit", "-q", "-m", "a")
+    git("checkout", "-q", "-")
+    git("merge", "-q", "--no-ff", "--no-edit", "documents")
+    assert check_reviews.changed_files("HEAD", tmp_path) == ["README.md"]
+
 
 @pytest.mark.parametrize("script", ["release.sh", "release-lite.sh"])
 def test_release_scripts_check_the_reviews_before_anything_else(script):

@@ -2,9 +2,10 @@
 
     python scripts/compare_reading.py OLD_IMAGE NEW_IMAGE FOLDER
 
-Lists files where the new image finds over 5% fewer words, and then exits with 1.
-A word counts only if another file or the other image has it too, so OCR noise
-doesn't. Files run without network, and nothing is saved.
+Lists files that the new image reads worse, and then exits with 1: over 5% fewer
+words known from another file or the other reading, or over 20% fewer of any kind.
+The second can be OCR noise that went away, so look at those files. Files are read
+without network, and nothing is saved.
 """
 
 import json
@@ -63,20 +64,30 @@ def real_word_counts(old, new):
             for name in old}
 
 
+def reads_worse(known, all_before, all_after):
+    return known[1] < 0.95 * known[0] or all_after < 0.8 * all_before
+
+
 def main(old_image, new_image, folder):
     with ThreadPoolExecutor(2) as pool:
         old, new = pool.map(lambda image: read_with(image, folder), (old_image, new_image))
-    if not old:
-        sys.exit("No readable files found.")
+    unread = [name for name in old if "error" in old[name]]
+    if len(unread) == len(old):
+        sys.exit("The old image could read no file, so there is nothing to compare.")
     counts = real_word_counts(
         {name: r["words"] for name, r in old.items()}, {name: r["words"] for name, r in new.items()}
     )
-    worse = [name for name, (before, after) in counts.items() if after < 0.95 * before]
+    every = {name: [sum(r.get(name, {"words": {}})["words"].values()) for r in (old, new)]
+             for name in old}
+    worse = [name for name in counts if reads_worse(counts[name], *every[name])]
     failed = [name for name in old if "error" not in old[name] and "error" in new.get(name, {"error": 1})]
     print(f"{len(old)} files: {sum(c[0] for c in counts.values())} words before, "
           f"{sum(c[1] for c in counts.values())} after. {len(worse)} files read worse.")
     for name in worse:
-        print(f"  {counts[name][0]:6} -> {counts[name][1]:6}  {name}")
+        print("  known words {} -> {}, all words {} -> {}: {}".format(
+            *counts[name], *every[name], name))
+    for name in unread:
+        print(f"  not compared, the old image can't read it: {name} ({old[name]['error']})")
     for name in failed:
         print(f"  can no longer be read: {name}")
     return 1 if worse or failed else 0

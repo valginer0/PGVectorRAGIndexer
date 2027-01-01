@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -123,16 +124,23 @@ def _even_out(channel) -> "np.ndarray":
     return np.clip(even, 0, 255).astype("uint8")
 
 
-def _read_with_score(image, config, layout: int) -> Tuple[str, int]:
-    """The text in a picture, and the number of words Tesseract is fairly sure of."""
+def _read_with_score(
+    image, config, layout: int, timeout: float
+) -> Tuple[str, Tuple[int, int, int]]:
+    """The text in a picture, and its score, to compare with other readings of it.
+
+    The score is the number of words Tesseract is fairly sure of. With as many
+    words, such as none in a table of small numbers, more sure characters win,
+    and then more text, so that an empty reading never beats one with text.
+    """
     found = pytesseract.image_to_data(
         image,
         lang=config.ocr.language,
         config=f"--psm {layout}",
-        timeout=config.ocr.timeout,
+        timeout=timeout,
         output_type=pytesseract.Output.DICT,
     )
-    text, score, last = "", 0, None
+    text, words, characters, last = "", 0, 0, None
     for i, word in enumerate(found["text"]):
         word = str(word).strip()
         if not word:
@@ -141,8 +149,11 @@ def _read_with_score(image, config, layout: int) -> Tuple[str, int]:
         if last is not None:
             text += " " if line == last else "\n" if line[:2] == last[:2] else "\n\n"
         text, last = text + word, line
-        score += float(found["conf"][i]) >= 60 and sum(c.isalnum() for c in word) >= 3
-    return text, score
+        if float(found["conf"][i]) >= 60:
+            length = sum(c.isalnum() for c in word)
+            words += length >= 3
+            characters += length
+    return text, (words, characters, len(text))
 
 
 def ocr_image(image, config) -> str:
@@ -177,9 +188,12 @@ def ocr_image(image, config) -> str:
             copies.append((Image.fromarray(darkest), 1))
 
     results, problem = [], None
-    for copy, layout in copies:
+    end = time.monotonic() + config.ocr.timeout
+    for left, (copy, layout) in zip(range(len(copies), 0, -1), copies):
+        # All readings together take no longer than one is allowed to
+        share = max(1, (end - time.monotonic()) / left)
         try:
-            results.append(_read_with_score(copy, config, layout))
+            results.append(_read_with_score(copy, config, layout, share))
         except RuntimeError as e:  # Also how pytesseract reports a timeout
             problem = e
     if not results:

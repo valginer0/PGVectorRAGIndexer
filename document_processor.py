@@ -137,16 +137,19 @@ def _light_on_dark(image) -> bool:
     return bool((contrast > 40).sum() > 1.25 * (contrast < -40).sum())
 
 
-def _clean_picture(image) -> "np.ndarray":
+def _clean_picture(image, grain: float) -> "np.ndarray":
     """Black letters on even white paper, out of a photo, scan or screenshot.
 
     The evening takes the brightest spots for paper, so a picture with light
-    letters on a dark background is inverted before it. Each colour is evened by
-    itself and the darkest result kept, because pale blue or orange letters
-    vanish in an ordinary grey copy.
+    letters on a dark background is inverted before it. In a picture without any
+    grain, such as a screenshot, each colour is evened by itself and the darkest
+    result kept, because pale blue or orange letters vanish in an ordinary grey
+    copy. In scans and photos that would only add to the grain.
     """
     if _light_on_dark(image):
         image = ImageOps.invert(image)
+    if grain > 0:
+        image = image.convert("L")
     return np.minimum.reduce([_even_out(channel) for channel in image.split()])
 
 
@@ -185,9 +188,10 @@ def ocr_image(image, config) -> str:
     """
     if image.mode != "L":
         image = image.convert("RGB")
-    clean = _clean_picture(image)
     gray = np.asarray(image.convert("L"), dtype="int16")
-    if np.median(np.abs(np.diff(gray, axis=1))) > MAX_GRAIN_OF_SMOOTH_PICTURE:
+    grain = np.median(np.abs(np.diff(gray, axis=1)))
+    clean = _clean_picture(image, grain)
+    if grain > MAX_GRAIN_OF_SMOOTH_PICTURE:
         copies = [Image.fromarray(clean)]
     elif (np.abs(gray - clean) > 30).mean() > 0.001:
         copies = [image, Image.fromarray(clean)]

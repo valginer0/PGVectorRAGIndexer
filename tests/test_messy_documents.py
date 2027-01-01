@@ -350,7 +350,7 @@ def test_photo_with_a_shadow_is_read_to_the_dark_side(processor, tmp_path):
 ])
 def test_best_reading_is_kept(monkeypatch, turn, sure, sizes):
     image = Image.new("RGB", (40, 20), "white")
-    monkeypatch.setattr(document_processor, "_clean_picture", lambda _image: np.zeros((20, 40), "uint8"))
+    monkeypatch.setattr(document_processor, "_clean_picture", lambda _image, _grain: np.zeros((20, 40), "uint8"))
     monkeypatch.setattr(document_processor, "_turned_by", lambda _image, _config: (turn, sure))
     seen = []
 

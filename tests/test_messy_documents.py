@@ -86,6 +86,18 @@ def test_csv_saved_by_european_excel(processor, tmp_path):
     assert "Kunde: Müller, Zip: 02139, Betrag: 1,50" in text_of(processor, tmp_path / "a.csv")
 
 
+@pytest.mark.parametrize("notes", ['"red;green;blue"', "red;green;blue", '"red;green"'])
+def test_csv_with_lists_inside_a_column(processor, tmp_path, notes):
+    (tmp_path / "a.csv").write_text("name,notes\n" + f"Ann,{notes}\n" * 60)
+    expected = "name: Ann, notes: " + notes.strip('"')
+    assert text_of(processor, tmp_path / "a.csv").count(expected) == 60
+
+
+def test_csv_with_semicolons_and_decimal_commas(processor, tmp_path):
+    (tmp_path / "a.csv").write_text("item;price;tax\n" + "Nail;1,5;2,5\n" * 60)
+    assert "item: Nail, price: 1,5, tax: 2,5" in text_of(processor, tmp_path / "a.csv")
+
+
 def test_csv_row_longer_than_its_column_names(processor, tmp_path):
     (tmp_path / "a.csv").write_text('Name,City\n"Renn, Tobias",Dayton,extra\n')
 

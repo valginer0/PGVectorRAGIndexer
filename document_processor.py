@@ -8,6 +8,7 @@ import csv
 import hashlib
 import inspect
 import io
+import itertools
 import logging
 import os
 import re
@@ -1076,13 +1077,14 @@ class SpreadsheetLoader(DocumentLoader):
         csv.field_size_limit(2**31 - 1)
 
         def score(separator: str) -> Tuple[int, int]:
-            # The separator that splits the most lines into the same number of columns
+            # The separator that splits the most of the first lines, header included,
+            # into the same number of columns. Lists inside one column, such as
+            # a,"red;green", don't split the header, and would be cut at a quote.
             widths = []
-            for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator):
-                if len(row) > 1:
+            lines = (r for r in csv.reader(io.StringIO(text, newline=""), delimiter=separator) if r)
+            for row in itertools.islice(lines, 50):
+                if len(row) > 1 and not any(re.search(r'[,;\t|]"', cell) for cell in row):
                     widths.append(len(row))
-                if len(widths) >= 50:
-                    break
             if not widths:
                 return 0, 0
             usual = max(set(widths), key=lambda width: (widths.count(width), width))

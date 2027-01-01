@@ -59,6 +59,11 @@ while true; do
     esac
 done
 
+# Every code change since the last release needs a review by OpenAI and by Gemini.
+# No option skips this: 2.17.8 went out without any and read some files worse.
+echo -e "${GREEN}Checking the outside reviews...${NC}"
+python3 scripts/check_reviews.py
+
 # Determine new version based on argument
 BUMP_TYPE="${1:-patch}"  # Default to patch if no argument
 

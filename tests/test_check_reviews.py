@@ -1,0 +1,93 @@
+import base64
+
+import pytest
+
+from scripts import check_reviews
+
+HEAD = "a" * 40
+LABEL = check_reviews.LABEL.format(7, HEAD)
+
+
+@pytest.fixture
+def github(monkeypatch):
+    """One merged pull request, number 7, with both reviews of its last commit."""
+    answers = {
+        "files": "document_processor.py",
+        "pulls": [{"number": 7, "merged_at": "x", "created_at": "2027-01-01", "head": {"sha": HEAD}}],
+        "reviews": [{"user": {"login": check_reviews.CODEX}, "commit_id": HEAD}],
+        "comments": [],
+        "gemini": [{"body": "**Gemini review** of 1234567890, by a model"}],
+        "copy": LABEL + "\n\nthe patch",
+    }
+
+    def api(path):
+        if "/git/blobs/" in path:
+            return {"content": base64.b64encode(answers["copy"].encode()).decode()}
+        if "/contents/review" in path:
+            return [{"sha": "1"}]
+        if "/commits/" in path:
+            return answers["pulls"]
+        if path.startswith(check_reviews.GEMINI_REPO):
+            return answers["gemini"]
+        return answers["reviews" if "/reviews" in path else "comments"]
+
+    monkeypatch.setattr(check_reviews, "api", api)
+    monkeypatch.setattr(
+        check_reviews, "run", lambda *c: "c1\n" if "rev-list" in c else answers["files"] + "\n"
+    )
+    return answers
+
+
+def missing():
+    return " ".join(check_reviews.missing_reviews("v1", "HEAD"))
+
+
+def test_both_reviews_of_the_last_commit_are_enough(github):
+    assert missing() == ""
+
+
+def test_codex_comment_without_findings_counts(github):
+    github["reviews"] = []
+    github["comments"] = [
+        {"user": {"login": check_reviews.CODEX}, "body": f"**Reviewed commit:** `{HEAD[:10]}`"}
+    ]
+    assert missing() == ""
+
+
+@pytest.mark.parametrize("change", [
+    {"reviews": []},
+    {"reviews": [{"user": {"login": check_reviews.CODEX}, "commit_id": "b" * 40}]},  # an older commit
+    {"reviews": [{"user": {"login": "someone"}, "commit_id": HEAD}]},
+])
+def test_missing_openai_review_is_reported(github, change):
+    github.update(change)
+    assert "no OpenAI review" in missing() and "Gemini" not in missing()
+
+
+@pytest.mark.parametrize("change", [
+    {"gemini": []},
+    {"gemini": [{"body": "**Gemini review: not done**"}]},
+    {"copy": check_reviews.LABEL.format(7, "b" * 40)},  # an older commit
+])
+def test_missing_gemini_review_is_reported(github, change):
+    github.update(change)
+    assert "no Gemini review" in missing() and "OpenAI" not in missing()
+
+
+def test_code_without_a_pull_request_is_reported(github):
+    github["pulls"] = []
+    assert "belongs to no pull request" in missing()
+
+
+def test_documents_need_no_review(github):
+    github.update(files="README.md", reviews=[], gemini=[])
+    assert missing() == ""
+
+
+@pytest.mark.parametrize("script", ["release.sh", "release-lite.sh"])
+def test_release_scripts_check_the_reviews_before_anything_else(script):
+    with open(script, encoding="utf-8") as file:
+        text = file.read()
+    check = text.index("\npython3 scripts/check_reviews.py\n")
+    assert "set -e" in text[:check]
+    assert check < text.index("# Determine new version")

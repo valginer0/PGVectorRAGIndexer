@@ -71,6 +71,14 @@ When in doubt, use full release.sh. It: bumps VERSION, updates docs, runs
 tests, builds+pushes the image, commits, commits+pushes the website repo,
 tags `vX.Y.Z`, pushes main + the tag.
 
+**The script refuses to start without outside reviews.** It runs
+`scripts/check_reviews.py`: each code pull request since the last tag needs a
+review of its LAST commit by OpenAI (`@codex review` on it) and by Gemini
+(`scripts/check_reviews.py --copy review <numbers>` inside a draft pull request
+in valginer0/PivaroFoundry, then the comment `/gemini review`). Run the check
+yourself BEFORE asking the user to approve a release, and never ask with a
+review missing. Answer or fix every finding first. Never remove the check.
+
 **The script now gates the tag on CI.** It pushes the release commit, waits
 for every workflow on that commit to finish, and pushes the tag ONLY if they
 all pass (40-minute ceiling). So expect release.sh to sit for ~10 minutes

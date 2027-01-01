@@ -108,6 +108,12 @@ def test_csv_with_several_lines_in_a_quoted_value(processor, tmp_path):
     assert text.count('name: Ann, notes: red;green\nblue;"dark"') == 60
 
 
+def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
+    data = "name,notes\n" + "Ann,red\u2028green;blue\u2028black;white\n" * 2
+    (tmp_path / "a.csv").write_bytes(data.encode())
+    assert text_of(processor, tmp_path / "a.csv").count("name: Ann, notes: red") == 2
+
+
 def test_csv_with_semicolons_and_decimal_commas(processor, tmp_path):
     (tmp_path / "a.csv").write_text("item;price;tax\n" + "Nail;1,5;2,5\n" * 60 + "Bolt;2,5;3,5;note\n" * 2)
     assert "item: Nail, price: 1,5, tax: 2,5" in text_of(processor, tmp_path / "a.csv")

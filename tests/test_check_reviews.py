@@ -5,6 +5,11 @@ import pytest
 from scripts import check_reviews
 
 HEAD = "a" * 40
+GEMINI_ANSWER = {
+    "user": {"login": check_reviews.GEMINI},
+    "performed_via_github_app": None,
+    "body": "**Gemini review** of 1234567890, by a model",
+}
 LABEL = check_reviews.LABEL.format(7, HEAD)
 
 
@@ -16,7 +21,7 @@ def github(monkeypatch):
         "pulls": [{"number": 7, "merged_at": "x", "created_at": "2027-01-01", "head": {"sha": HEAD}}],
         "reviews": [{"user": {"login": check_reviews.CODEX}, "commit_id": HEAD}],
         "comments": [],
-        "gemini": [{"body": "**Gemini review** of 1234567890, by a model"}],
+        "gemini": [GEMINI_ANSWER],
         "copy": LABEL + "\n\nthe patch",
     }
 
@@ -66,7 +71,9 @@ def test_missing_openai_review_is_reported(github, change):
 
 @pytest.mark.parametrize("change", [
     {"gemini": []},
-    {"gemini": [{"body": "**Gemini review: not done**"}]},
+    {"gemini": [{**GEMINI_ANSWER, "body": "**Gemini review: not done**"}]},
+    {"gemini": [{**GEMINI_ANSWER, "user": {"login": "someone"}}]},
+    {"gemini": [{**GEMINI_ANSWER, "performed_via_github_app": {"slug": "claude"}}]},
     {"copy": check_reviews.LABEL.format(7, "b" * 40)},  # an older commit
 ])
 def test_missing_gemini_review_is_reported(github, change):

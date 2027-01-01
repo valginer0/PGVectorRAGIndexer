@@ -23,6 +23,7 @@ from pathlib import Path
 REPO = "repos/valginer0/PGVectorRAGIndexer"
 GEMINI_REPO = "repos/valginer0/PivaroFoundry"
 CODEX = "chatgpt-codex-connector[bot]"
+GEMINI = "valginer0"
 LABEL = "PGVectorRAGIndexer pull request {} at {}"
 
 
@@ -62,7 +63,9 @@ def gemini_labels(since):
     labels = set()
     for comment in pages(f"{GEMINI_REPO}/issues/comments?since={since}"):
         done = re.match(r"\*\*Gemini review\*\* of ([0-9a-f]{7,40})", comment["body"])
-        if not done:
+        # Gemini's tool answers under this account. So does Claude, but through its app.
+        if (not done or comment["user"]["login"] != GEMINI
+                or comment["performed_via_github_app"]):
             continue
         try:
             files = api(f"{GEMINI_REPO}/contents/review?ref={done[1]}")

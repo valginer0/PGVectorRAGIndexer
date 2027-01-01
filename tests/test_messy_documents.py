@@ -343,24 +343,24 @@ def test_photo_with_a_shadow_is_read_to_the_dark_side(processor, tmp_path):
     assert len(found) >= 0.95 * count
 
 
-@pytest.mark.parametrize("turn, sure, sizes", [
-    (0, 9.0, [(40, 20)] * 2),
-    (90, 9.0, [(20, 40)] * 2),
-    (90, 1.0, [(40, 20)] * 2 + [(20, 40)] * 2),  # not sure, so both ways
+@pytest.mark.parametrize("colour, scores, kept, layouts", [
+    ("white", [9, 5], 0, [3, 1]),  # as it is, without detecting the direction
+    ("white", [5, 9], 1, [3, 1]),  # and evened, as in 2.17.8
+    ("grainy", [5], 0, [1]),
 ])
-def test_best_reading_is_kept(monkeypatch, turn, sure, sizes):
+def test_best_reading_is_kept(monkeypatch, colour, scores, kept, layouts):
     image = Image.new("RGB", (40, 20), "white")
-    monkeypatch.setattr(document_processor, "_clean_picture", lambda _image, _grain: np.zeros((20, 40), "uint8"))
-    monkeypatch.setattr(document_processor, "_turned_by", lambda _image, _config: (turn, sure))
+    if colour == "grainy":
+        image = Image.fromarray(np.random.default_rng(1).integers(0, 255, (20, 40, 3), "uint8"))
     seen = []
 
-    def read(copy, _config):
-        seen.append(copy.size)
-        return f"copy {len(seen)}", 10 - len(seen)
+    def read(_copy, _config, layout):
+        seen.append(layout)
+        return f"copy {len(seen) - 1}", scores[len(seen) - 1]
 
     monkeypatch.setattr(document_processor, "_read_with_score", read)
-    assert document_processor.ocr_image(image, document_processor.get_config()) == "copy 1"
-    assert seen == sizes
+    assert document_processor.ocr_image(image, document_processor.get_config()) == f"copy {kept}"
+    assert seen == layouts
 
 
 @needs_tesseract

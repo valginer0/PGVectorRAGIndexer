@@ -129,12 +129,12 @@ class TestImageDocumentLoader:
 
         seen = {}
 
-        def fake_read(image, extensions, lang, timeout):
+        def fake_read(image, **_kwargs):
             seen["format"] = image.format  # MPO is what Tesseract can't take
-            return ["plate number", "header\n"]
+            return {"text": ["", "plate", "number"], "conf": [-1, 96, 95],
+                    "block_num": [1, 1, 1], "par_num": [0, 1, 1], "line_num": [0, 1, 1]}
 
-        monkeypatch.setattr(document_processor.pytesseract, "run_and_get_multiple_output", fake_read)
-        monkeypatch.setattr(document_processor, "_turned_by", lambda _image, _config: (0, 0.0))
+        monkeypatch.setattr(document_processor.pytesseract, "image_to_data", fake_read)
 
         loader = ImageDocumentLoader()
         result = loader.load("phone_photo.jpg", ocr_mode="auto")

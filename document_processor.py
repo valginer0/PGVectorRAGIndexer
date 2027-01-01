@@ -81,8 +81,6 @@ SCANNED_PAGE_MAX_TEXT_CHARS = 200
 # Pictures of a page have at least this many pixels (a Letter page at 72 dpi).
 # Logos and signatures are smaller.
 SCANNED_PAGE_MIN_PIXELS = 400_000
-# Below this, Tesseract has also called upright pages upside down: read both ways.
-SURE_ORIENTATION_CONFIDENCE = 5.0
 # Usual difference in brightness (0-255) between neighbouring pixels.
 MAX_GRAIN_OF_SMOOTH_PICTURE = 1
 
@@ -124,94 +122,77 @@ def _even_out(channel) -> "np.ndarray":
     return np.clip(even, 0, 255).astype("uint8")
 
 
-def _light_on_dark(image) -> bool:
-    """True if most letters are brighter than what is around them (dark screenshots).
-
-    A picture that is half dark and half light reads better without inverting.
-    """
-    gray = image.convert("L")
-    gray = gray.resize((max(1, gray.width // 2), max(1, gray.height // 2)), Image.BOX)
-    contrast = np.asarray(gray, dtype="int16") - np.asarray(
-        gray.filter(ImageFilter.BoxBlur(10)), dtype="int16"
-    )
-    return bool((contrast > 40).sum() > 1.25 * (contrast < -40).sum())
-
-
-def _clean_picture(image, grain: float) -> "np.ndarray":
-    """Black letters on even white paper, out of a photo, scan or screenshot.
-
-    The evening takes the brightest spots for paper, so a picture with light
-    letters on a dark background is inverted before it. In a picture without any
-    grain, such as a screenshot, each colour is evened by itself and the darkest
-    result kept, because pale blue or orange letters vanish in an ordinary grey
-    copy. In scans and photos that would only add to the grain.
-    """
-    if _light_on_dark(image):
-        image = ImageOps.invert(image)
-    if grain > 0:
-        image = image.convert("L")
-    return np.minimum.reduce([_even_out(channel) for channel in image.split()])
-
-
-def _turned_by(image, config) -> Tuple[int, float]:
-    """Degrees to turn a page so that it stands upright, and how sure that is."""
-    try:
-        found = pytesseract.image_to_osd(
-            image, timeout=config.ocr.timeout, output_type=pytesseract.Output.DICT
-        )
-        return int(found["rotate"]), float(found["orientation_conf"])
-    except (pytesseract.TesseractError, RuntimeError, KeyError, ValueError):
-        return 0, 0.0  # Too few letters to tell
-
-
-def _read_with_score(image, config) -> Tuple[str, int]:
+def _read_with_score(image, config, layout: int) -> Tuple[str, int]:
     """The text in a picture, and the number of words Tesseract is fairly sure of."""
-    text, table = pytesseract.run_and_get_multiple_output(
-        image, ["txt", "tsv"], lang=config.ocr.language, timeout=config.ocr.timeout
+    found = pytesseract.image_to_data(
+        image,
+        lang=config.ocr.language,
+        config=f"--psm {layout}",
+        timeout=config.ocr.timeout,
+        output_type=pytesseract.Output.DICT,
     )
-    score = 0
-    for line in table.splitlines()[1:]:
-        cells = line.split("\t")
-        if len(cells) == 12 and float(cells[10]) >= 60:
-            score += sum(c.isalnum() for c in cells[11]) >= 3
+    text, score, last = "", 0, None
+    for i, word in enumerate(found["text"]):
+        word = str(word).strip()
+        if not word:
+            continue
+        line = (found["block_num"][i], found["par_num"][i], found["line_num"][i])
+        if last is not None:
+            text += " " if line == last else "\n" if line[:2] == last[:2] else "\n\n"
+        text, last = text + word, line
+        score += float(found["conf"][i]) >= 60 and sum(c.isalnum() for c in word) >= 3
     return text, score
 
 
 def ocr_image(image, config) -> str:
     """Read the text in a picture of a page.
 
-    Cleans it first: in a phone photo, text on the darker side of the paper is
-    otherwise left out without any error. But some smooth pictures, such as
-    office scans and screenshots, lose lines by that, so they are read both ways
-    and the better result is kept. Grainy ones are not: as they are, they read
-    badly and can take half a minute.
+    Evens out shadows first: in a phone photo, text on the darker side of the
+    paper is otherwise left out without any error. But that loses lines of some
+    smooth pictures, such as office scans and screenshots. So those are also read
+    as they are, and the better result is kept. Grainy ones are not: as they are,
+    they read badly and can take half a minute.
+    Page segmentation mode 1 also detects pages that are sideways or upside down.
+    It can be wrong about that, so the picture as it is is read without it (3).
     """
     if image.mode != "L":
         image = image.convert("RGB")
-    gray = np.asarray(image.convert("L"), dtype="int16")
-    grain = np.median(np.abs(np.diff(gray, axis=1)))
-    clean = _clean_picture(image, grain)
-    if grain > MAX_GRAIN_OF_SMOOTH_PICTURE:
-        copies = [Image.fromarray(clean)]
-    elif (np.abs(gray - clean) > 30).mean() > 0.001:
-        copies = [image, Image.fromarray(clean)]
-    else:
-        copies = [image]  # The cleaning changed next to nothing
+    gray = image.convert("L")
+    pixels = np.asarray(gray, dtype="int16")
+    grain = np.median(np.abs(np.diff(pixels, axis=1))) if image.width > 1 else 0
+    copies = [(image, 3)] if grain <= MAX_GRAIN_OF_SMOOTH_PICTURE else []
 
-    turn, sure = max((_turned_by(copy, config) for copy in copies), key=lambda t: t[1])
-    if turn:
-        turned = [copy.rotate(-turn, expand=True) for copy in copies]
-        copies = turned if sure >= SURE_ORIENTATION_CONFIDENCE else copies + turned
+    # The evening takes the brightest spots for paper, so dark screenshots are inverted
+    if np.median(pixels) < 128 and _light_on_dark(gray):
+        image, gray = ImageOps.invert(image), ImageOps.invert(gray)
+    even = _even_out(gray)
+    copies.append((Image.fromarray(even), 1))
+
+    # Pale blue or orange letters vanish in a grey copy, so each colour is evened
+    # by itself and the darkest result kept. With grain, that only adds noise.
+    if grain == 0 and image.mode != "L":
+        darkest = np.minimum.reduce([_even_out(channel) for channel in image.split()])
+        if (even.astype("int16") - darkest > 30).mean() > 0.001:
+            copies.append((Image.fromarray(darkest), 1))
 
     results, problem = [], None
-    for copy in copies:
+    for copy, layout in copies:
         try:
-            results.append(_read_with_score(copy, config))
+            results.append(_read_with_score(copy, config, layout))
         except RuntimeError as e:  # Also how pytesseract reports a timeout
             problem = e
     if not results:
         raise problem
     return max(results, key=lambda r: r[1])[0]
+
+
+def _light_on_dark(gray) -> bool:
+    """True if most letters are brighter than what is around them."""
+    gray = gray.resize((max(1, gray.width // 2), max(1, gray.height // 2)), Image.BOX)
+    contrast = np.asarray(gray, dtype="int16") - np.asarray(
+        gray.filter(ImageFilter.BoxBlur(10)), dtype="int16"
+    )
+    return bool((contrast > 40).sum() > 1.25 * (contrast < -40).sum())
 
 
 def read_text_file(path: str) -> str:

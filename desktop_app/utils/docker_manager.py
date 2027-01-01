@@ -24,8 +24,6 @@ class DockerManager:
         from desktop_app import __version__
         return f"{DockerManager._IMAGE_REPO}:{__version__}"
     
-    START_ATTEMPTS = 6
-
     def __init__(self, project_path: Path):
         """
         Initialize Docker manager.
@@ -285,6 +283,30 @@ class DockerManager:
         except Exception as e:
             return False, f"Error checking Docker daemon: {str(e)}"
 
+    def _rdctl_path(self) -> str:
+        """Rancher Desktop's command line tool on Windows, or "" if it isn't installed."""
+        if self.is_windows:
+            for path in (
+                os.path.expandvars(r"%LOCALAPPDATA%\Programs\Rancher Desktop\resources\resources\win32\bin\rdctl.exe"),
+                os.path.expandvars(r"%PROGRAMFILES%\Rancher Desktop\resources\resources\win32\bin\rdctl.exe"),
+            ):
+                if os.path.exists(path):
+                    return path
+        return ""
+
+    def _restart_rancher(self) -> None:
+        """Restart Rancher Desktop and wait until Docker answers again."""
+        try:
+            self._run_docker_command([self._rdctl_path(), "shutdown"], capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            logger.warning("Rancher Desktop did not shut down in time")
+        time.sleep(5)
+        self.start_runtime()
+        for _ in range(30):
+            time.sleep(10)
+            if self.check_daemon_connection()[0]:
+                return
+
     def start_runtime(self) -> Tuple[bool, str]:
         """
         Attempt to start the container runtime (Rancher Desktop or Docker Desktop).
@@ -294,16 +316,7 @@ class DockerManager:
         
         # 1. Try rdctl (Rancher Desktop CLI)
         # Check standard Windows paths for rdctl first (as per installer.ps1)
-        rdctl_path = "rdctl" # Default to PATH
-        if self.is_windows:
-            potential_rdctl = [
-                os.path.expandvars(r"%LOCALAPPDATA%\Programs\Rancher Desktop\resources\resources\win32\bin\rdctl.exe"),
-                os.path.expandvars(r"%PROGRAMFILES%\Rancher Desktop\resources\resources\win32\bin\rdctl.exe"),
-            ]
-            for path in potential_rdctl:
-                if os.path.exists(path):
-                    rdctl_path = path
-                    break
+        rdctl_path = self._rdctl_path() or "rdctl" # Default to PATH
         
         try:
             # 'rdctl start' starts the app in the background
@@ -467,16 +480,16 @@ class DockerManager:
             if force_pull:
                 cmd.append("--force-recreate")
             
-            # Just after an installation, WSL can be too slow for Rancher Desktop
-            # to translate a shared folder's path, and Docker refuses it
-            # ("invalid volume specification"). That passes after a while.
-            for attempt in range(self.START_ATTEMPTS):
-                result = self._run_compose_command(cmd, timeout=120)
-                if result.returncode == 0 or "invalid volume specification" not in (result.stderr or ""):
+            result = self._run_compose_command(cmd, timeout=120)
+            for _ in range(2):
+                # Rancher Desktop sometimes starts without translating the paths
+                # of shared folders. That lasts until it is started again.
+                if (result.returncode == 0 or not self._rdctl_path()
+                        or "invalid volume specification" not in (result.stderr or "")):
                     break
-                logger.warning(f"Start attempt {attempt + 1} failed: {result.stderr}")
-                if attempt < self.START_ATTEMPTS - 1:
-                    time.sleep(15)
+                logger.warning(f"Docker refused a shared folder, restarting Rancher Desktop: {result.stderr}")
+                self._restart_rancher()
+                result = self._run_compose_command(cmd, timeout=120)
             
             if result.returncode == 0:
                 # Wait for containers to be healthy (with retries)

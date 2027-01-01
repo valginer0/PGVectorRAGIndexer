@@ -1462,7 +1462,7 @@ class Installer:
     # Step 7: Pull Docker Images
     # =========================================================================
 
-    def _run_command_stream(self, cmd: str, shell: bool = True) -> bool:
+    def _run_command_stream(self, cmd: str, shell: bool = True, output: Optional[list] = None) -> bool:
         """Run command and stream output to log (real-time feedback)."""
         try:
             process = subprocess.Popen(
@@ -1484,6 +1484,8 @@ class Installer:
                     # Filter out purely progress bars if they look messy, 
                     # but typically docker output is fine.
                     self._log(cleaned_line, "info")
+                    if output is not None:
+                        output.append(cleaned_line)
             
             process.wait()
             return process.returncode == 0
@@ -1526,8 +1528,8 @@ class Installer:
             if self._start_containers(compose_base):
                 self._log("RagVault's server is running", "success")
             else:
-                self._log("RagVault's server did not start. Open the app in a few minutes and "
-                          "answer Yes when it asks to start the containers.", "warning")
+                self._log("RagVault's server did not start. Restart the computer, open the app "
+                          "and answer Yes when it asks to start the containers.", "warning")
             return True
         finally:
             try:
@@ -1535,20 +1537,38 @@ class Installer:
             except OSError:
                 pass
 
-    def _start_containers(self, compose_base: str, attempts: int = 10, delay: int = 15) -> bool:
+    def _restart_rancher(self) -> bool:
+        """Restart Rancher Desktop and wait until Docker answers again."""
+        self._run_command(f'"{self._rdctl_path()}" shutdown', timeout=120)
+        time.sleep(5)
+        self._start_runtime_helper()
+        deadline = time.time() + 300
+        while time.time() < deadline:
+            time.sleep(10)
+            if self._run_command("docker ps", timeout=30)[0]:
+                return True
+        return False
+
+    def _start_containers(self, compose_base: str, attempts: int = 4) -> bool:
         """
         Start the containers, trying again when it fails.
 
-        Just after the large image is unpacked, WSL can be too slow for Rancher
-        Desktop to translate the path of a shared folder. Docker then refuses it
-        ("invalid volume specification"). That passes after a while.
+        Rancher Desktop sometimes starts without translating the paths of shared
+        folders. Docker then refuses them ("invalid volume specification"). That
+        lasts until Rancher Desktop is started again.
         """
         for attempt in range(1, attempts + 1):
-            if self._run_command_stream(f"{compose_base} up -d"):
+            output = []
+            if self._run_command_stream(f"{compose_base} up -d", output=output):
                 return True
-            if attempt < attempts:
-                self._log(f"Not started yet. Trying again in {delay} seconds ({attempt} of {attempts - 1})...", "info")
-                time.sleep(delay)
+            if attempt == attempts:
+                break
+            if "invalid volume specification" in "\n".join(output) and os.path.exists(self._rdctl_path()):
+                self._log("Rancher Desktop can't share folders yet. Starting it again (about a minute)...", "info")
+                self._restart_rancher()
+            else:
+                self._log("Not started yet. Trying again in 15 seconds...", "info")
+                time.sleep(15)
         return False
 
     # =========================================================================

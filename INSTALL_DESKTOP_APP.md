@@ -79,9 +79,14 @@ After installation, run the app using:
 
 #### 🍎 macOS
 1. **Download** [`install.command`](https://github.com/valginer0/PGVectorRAGIndexer/releases/latest/download/install.command)
-2. **Double-click** the file to run it.
-   *(You may need to right-click > Open if Gatekeeper blocks it)*
-3. **Follow the terminal prompts.**
+2. **Open Terminal** (press Command+Space, type `Terminal`, press Enter), type this line and press Enter:
+   ```bash
+   bash ~/Downloads/install.command
+   ```
+   *(Double-clicking the file doesn't work: macOS blocks downloaded scripts.)*
+3. **Follow the prompts.** On a Mac without Homebrew, it asks for the password you log in with and
+   first installs Homebrew and Apple's command line tools, which can take 15 minutes.
+4. **Start Docker Desktop** from Applications, accept its terms, then run the line from step 2 again.
 
 #### 🐧 Linux (Ubuntu, Fedora, etc.)
 1. **Download** [`install-linux.sh`](https://github.com/valginer0/PGVectorRAGIndexer/releases/latest/download/install-linux.sh)

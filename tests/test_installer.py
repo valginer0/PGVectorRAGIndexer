@@ -51,7 +51,7 @@ class TestInstallerLogic(unittest.TestCase):
         command = args[0]
         self.assertIn("rdctl.exe", command)
         self.assertIn("start", command)
-        self.assertIn("--container-engine moby", command)
+        self.assertIn("--container-engine.name moby", command)
 
     @patch('installer_logic.Installer._run_command')
     @patch('installer_logic.Installer._start_runtime_helper')
@@ -263,6 +263,107 @@ class TestInstallerLogic(unittest.TestCase):
         mock_run.return_value = (True, "False\n")
         result = self.installer._check_virtualization_enabled()
         self.assertFalse(result)
+
+    @patch('installer_logic.Installer._run_command')
+    def test_check_virtualization_enabled_when_hypervisor_hides_it(self, mock_run):
+        """A running hypervisor means virtualization is on, whatever the firmware flag says."""
+        mock_run.return_value = (True, "True\nFalse\nFalse\n")
+        self.assertTrue(self.installer._check_virtualization_enabled())
+
+    def test_run_command_reads_utf16_output_of_wsl(self):
+        """wsl.exe writes UTF-16; other output with odd bytes must not count as a failure."""
+        text = "Default Distribution: Ubuntu\r\nDefault Version: 2\r\n"
+        self.assertEqual(self.installer._decode(text.encode('utf-16-le')), text)
+        ok, _ = self.installer._run_command(
+            f'"{sys.executable}" -c "import sys; sys.stdout.buffer.write(bytes([0x8f, 0x81, 0x41]))"')
+        self.assertTrue(ok)
+
+    def test_refresh_path_expands_registry_variables(self):
+        """A new Windows keeps %SystemRoot% in PATH; unexpanded, no Windows tool is found."""
+        import winreg
+        with patch.dict(os.environ), \
+             patch.object(winreg, 'OpenKey', MagicMock()), \
+             patch.object(winreg, 'QueryValueEx', side_effect=[
+                 (r'%USERPROFILE%\AppData\Local\Microsoft\WindowsApps', 2),
+                 (r'%SystemRoot%\system32;%SystemRoot%', 2)]):
+            self.installer._refresh_path()
+            path = os.environ['PATH']
+            self.assertNotIn('%', path)
+            self.assertIn(os.path.join(os.environ['SystemRoot'], 'system32').lower(), path.lower())
+
+    @patch('installer_logic.Installer._start_runtime_helper', return_value=True)
+    @patch('time.sleep')
+    @patch('time.time', side_effect=[0, 0, 0, 301])
+    def test_no_endless_restarts_when_docker_does_not_start(self, *_):
+        """After one restart, explain what to do instead of restarting again."""
+        i = self.installer
+        i.resumed_from_step = 5
+        i._run_command = MagicMock(return_value=(False, "error"))
+        i.request_reboot = MagicMock()
+        self.assertFalse(i._step_start_runtime())
+        i.request_reboot.assert_not_called()
+
+    @patch('installer_logic.Installer._start_runtime_helper', return_value=True)
+    @patch('time.sleep')
+    def test_failed_rancher_start_is_repeated(self, _, mock_helper):
+        """Rancher Desktop's first start can fail; start it again instead of waiting."""
+        i = self.installer
+        docker = iter([False, False, False, True])
+
+        def run(cmd, **kwargs):
+            if cmd == "docker ps":
+                return next(docker), ""
+            if "backend_state" in cmd:
+                return True, '{"vmState":"ERROR","locked":false}' if mock_helper.call_count == 1 else '{"vmState":"STARTING"}'
+            return True, ""
+        i._run_command = MagicMock(side_effect=run)
+        self.assertTrue(i._step_start_runtime())
+        self.assertEqual(mock_helper.call_count, 2)
+
+    def test_run_command_timeout_ends_child_programs(self):
+        """A program started by the command must not keep the installer waiting."""
+        start = time.monotonic()
+        ok, output = self.installer._run_command(
+            f'"{sys.executable}" -c "import time; time.sleep(60)" & echo done', timeout=2)
+        self.assertFalse(ok)
+        self.assertEqual(output, "Command timed out")
+        self.assertLess(time.monotonic() - start, 30)
+
+    @patch('installer_logic.Installer._check_command', return_value=True)
+    @patch('installer_logic.Installer._run_command')
+    def test_check_wsl2_enabled(self, mock_run, _):
+        for ok, output, expected in (
+            (True, "Default Version: 2\r\n", True),
+            (True, "Version par d\u00e9faut\u00a0: 2\r\n", True),
+            (True, "Default Version: 1\r\n", False),
+            (False, "The Windows Subsystem for Linux is not installed.", False),
+        ):
+            mock_run.return_value = (ok, output)
+            self.assertEqual(self.installer._check_wsl2_enabled(), expected, output)
+
+    @patch('installer_logic.os.path.exists', return_value=False)
+    def test_no_second_restart_for_wsl2(self, _):
+        """After the restart for WSL2, go on to Rancher Desktop instead of asking again."""
+        i = self.installer
+        i.resumed_from_step = 4
+        i._run_command = MagicMock(return_value=(False, ""))
+        i._check_docker_desktop_installed = MagicMock(return_value=False)
+        i._check_command = MagicMock(return_value=False)
+        i._check_podman_installed = MagicMock(return_value=False)
+        i._check_architecture = MagicMock(return_value="x64")
+        i._check_virtualization_enabled = MagicMock(return_value=True)
+        i._check_wsl2_enabled = MagicMock(return_value=False)
+        i._check_winget = MagicMock(return_value=True)
+        i._install_with_winget = MagicMock(return_value=True)
+        i.request_reboot = MagicMock()
+        self.assertTrue(i._step_install_docker())
+        i._install_with_winget.assert_called_once()
+        i.request_reboot.assert_called_once_with()
+
+    def test_supported_python(self):
+        for version, expected in (("Python 3.9.13", False), ("Python 3.10.0", True),
+                                  ("Python 3.15.3", True), ("Python 2.7.18", False), ("", False)):
+            self.assertEqual(self.installer._is_supported_python(version), expected, version)
 
     @patch('installer_logic.Installer._run_command')
     def test_check_virtualization_enabled_fallback_systeminfo(self, mock_run):

@@ -1,6 +1,7 @@
 #!/bin/bash
 # PGVectorRAGIndexer Installer for macOS
-# Download and double-click this file to install!
+# Download this file, then type in Terminal: bash ~/Downloads/install.command
+# (macOS blocks a double-click on a downloaded script.)
 #
 # This script downloads and runs the main installer.
 

@@ -202,6 +202,11 @@ class DocumentsTab(QWidget):
         tree_group = QGroupBox("Document Tree")
         tree_group_layout = QVBoxLayout(tree_group)
 
+        # Created before the tree: attaching the model can start loading at once,
+        # and the loading handler writes to this label.
+        self.status_label = QLabel("Click Refresh to load documents")
+        self.status_label.setProperty("class", "subtitle")
+
         self._tree_model = DocumentTreeModel(self.api_client)
         self._tree_model.loading.connect(self._on_tree_loading)
         self._tree_model.loaded.connect(self._on_tree_loaded)
@@ -230,9 +235,6 @@ class DocumentsTab(QWidget):
 
         layout.addWidget(self._view_stack)
 
-        # Status label
-        self.status_label = QLabel("Click Refresh to load documents")
-        self.status_label.setProperty("class", "subtitle")
         layout.addWidget(self.status_label)
 
         # Auto-load on first show - DEFERRED to MainWindow

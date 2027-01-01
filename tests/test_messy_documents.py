@@ -177,7 +177,7 @@ def test_windows_text_keeps_its_punctuation(processor, tmp_path):
 
 @pytest.mark.parametrize("table, expected", [
     # One row with a remark far to the right
-    ("Name,City,Pay\n" + "Ann,Ohio,5\n" * 3 + "Bob,Iowa,7,see,also,the,other,file,ok\n",
+    ("Name,City,Pay\n" + "Ann,Ohio,5\n" * 4 + "Bob,Iowa,7,see,also,the,other,file,ok\n",
      "Name: Ann, City: Ohio, Pay: 5"),
     # A title of several cells, also above years
     ("Payroll report,2026,Final\nName,City,Pay,Tax,Hours,Dept,Role,ID\n" + "Ann,Ohio,5,1,40,IT,Lead,7\n" * 3,
@@ -191,7 +191,7 @@ def test_windows_text_keeps_its_punctuation(processor, tmp_path):
     ("Payroll report,2026,Final\nName,City,Pay,Tax,Hours,Dept,Role,ID\n" + "Ann,Ohio,5,,,,,\n" * 3,
      "Name: Ann, City: Ohio, Pay: 5"),
     ("Company,Acme,2026\nReport,Payroll,Final\nName,City,Pay,Tax,Hours,Dept,Role,ID\n"
-     "Ann,Ohio,5,1,40,IT,Lead,7\n", "Name: Ann, City: Ohio, Pay: 5"),
+     "Ann,Ohio,5,1,40,IT,Lead,7\n" + "Bob,Iowa,7,,,,,\n" * 5, "Name: Ann, City: Ohio, Pay: 5"),
     # A column without a name
     ("Name,City,\nAnn,,5\nBob,,7\n", "Name: Ann, Column 3: 5"),
     # Most cells empty

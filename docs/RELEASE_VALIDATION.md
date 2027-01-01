@@ -53,6 +53,10 @@ timestamped) and the published `install.command` and `2.17.8` image.
 | 2 | Uploads and searches worked with no `X-API-Key` header |
 | 3 | Desktop app v2.17.8 connected |
 
+**Update of a large library**, v2.17.6 to v2.17.8 on a Windows PC in daily use: 2,401
+documents, 131,221 chunks, the fingerprint of all document text, database migration 021
+and all six comparison searches unchanged; license still active; no restart asked.
+
 **Messy documents**, which 2.17.7 read only in part: on Windows, the scanned page of a
 PDF with a typed cover and the second sheet of an Excel file were both found by search.
 In a cloud container, the published image found all the checked text in every invented
@@ -60,8 +64,8 @@ file except the `.rtf` one, which is not a supported type.
 
 The restart during the Windows setup was simulated by starting the setup again.
 
-**Not tested:** a real restart, the Windows SmartScreen warning, the server on a Mac, and
-an update of a large existing library. Files indexed before 2.17.8 need Force Reindex to
+**Not tested:** a real restart, the Windows SmartScreen warning, and the server on a Mac.
+Files indexed before 2.17.8 need Force Reindex to
 gain text that older versions left out.
 
 ### v2.17.6 — PASSED, 2026-12-31

@@ -1036,13 +1036,17 @@ class SpreadsheetLoader(DocumentLoader):
         # The column names come first, except for a title or notes above the table.
         # In a table of two columns, the corner above the row names is often empty.
         # One row with notes far to the right says nothing about the table, so the
-        # usual width counts. Three names are enough, if the other columns have none.
+        # usual width counts.
         usual = Counter(w for w in widths if w > 1).most_common(1)
-        enough = min((usual[0][0] if usual else 1) // 2 + 1, 3)
+        enough = (usual[0][0] if usual else 1) // 2 + 1
         header_index = next(
             i for i, width in enumerate(widths)
             if width >= enough or (width and enough == 2 and not rows[i][0])
         )
+        # If that row has numbers, it is data, and most columns have no name: then
+        # the first row with three names or more has the names.
+        if enough > 3 and any(re.match(r"[-$€£(]?\d", cell) for cell in rows[header_index]):
+            header_index = next(i for i, width in enumerate(widths) if width >= 3)
         header = rows[header_index]
 
         def document(text: str, row_index: int) -> Document:

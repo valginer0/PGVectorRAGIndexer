@@ -185,6 +185,13 @@ def test_column_names_of_a_table_narrower_than_some_rows(processor, tmp_path, ro
     assert text.count("Name: Ann, City: Ohio, Pay: 5") == rows.count("Ann")
 
 
+def test_title_of_three_cells_above_a_wide_table(processor, tmp_path):
+    (tmp_path / "a.csv").write_text(
+        "Payroll report,2026,Final\nName,City,Pay,Tax,Hours,Dept,Role,ID\n" + "Ann,Ohio,5,1,40,IT,Lead,7\n" * 3
+    )
+    assert "Name: Ann, City: Ohio, Pay: 5, Tax: 1" in text_of(processor, tmp_path / "a.csv")
+
+
 @pytest.mark.parametrize("name", ["a.txt", "a.pdf", "a.docx", "a.xlsx", "a.csv", "a.jpg"])
 def test_empty_file(processor, tmp_path, name):
     (tmp_path / name).touch()

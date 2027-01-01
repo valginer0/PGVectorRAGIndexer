@@ -1,9 +1,11 @@
 """Documents as small offices really have them: scans, odd exports, part numbers."""
 
 import io
+import re
 import shutil
 import zipfile
 
+import numpy as np
 import openpyxl
 import pytest
 from docx import Document as DocxDocument
@@ -300,3 +302,42 @@ def test_picture_without_text_is_reported(processor, tmp_path):
     document = processor.process(str(tmp_path / "a.jpg"))
 
     assert document.metadata["extraction_warning"] == document_processor.NO_TEXT_WARNING
+
+
+def screenshot(background, colours, size):
+    """A program window with text in several colours, one per row."""
+    image = Image.new("RGB", (1280, 700), background)
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size)
+    words = "invoice payment customer delivery contract balance meeting report".split()
+    for row in range(24):
+        draw.text((40, 20 + row * 27), " ".join(words[row % 8:] + words[:row % 8]), font=font,
+                  fill=colours[row % len(colours)])
+    return image, 24 * len(words)
+
+
+@needs_tesseract
+@pytest.mark.parametrize("background, colours", [
+    ((31, 31, 31), [(150, 150, 150), (206, 145, 120), (86, 156, 214), (106, 153, 85)]),  # dark theme
+    ("white", [(60, 60, 60), (150, 205, 255), (255, 190, 90)]),  # some pale letters
+])
+def test_screenshots_are_read_nearly_completely(processor, tmp_path, background, colours):
+    image, count = screenshot(background, colours, 12)
+    image.save(tmp_path / "screen.png")
+    found = re.findall(
+        "invoice|payment|customer|delivery|contract|balance|meeting|report",
+        text_of(processor, tmp_path / "screen.png"),
+    )
+    assert len(found) >= 0.95 * count
+
+
+@needs_tesseract
+def test_photo_with_a_shadow_is_read_to_the_dark_side(processor, tmp_path):
+    image, count = screenshot("white", ["black"], 28)
+    shadow = np.linspace(1, 0.2, image.width)[None, :, None]
+    Image.fromarray((np.asarray(image) * shadow).astype("uint8")).save(tmp_path / "photo.png")
+    found = re.findall(
+        "invoice|payment|customer|delivery|contract|balance|meeting|report",
+        text_of(processor, tmp_path / "photo.png"),
+    )
+    assert len(found) >= 0.95 * count

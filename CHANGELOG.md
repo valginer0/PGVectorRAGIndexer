@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Screenshots lost some of their text** in 2.17.8: small light letters on a dark
+  background, and pale blue or orange letters on white. The step that evens out
+  shadows in phone photos now handles both
+
 ## [2.17.8] - 2027-01-01
 
 ### Fixed

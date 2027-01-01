@@ -107,24 +107,49 @@ class EncryptedPDFError(DocumentProcessingError):
     pass
 
 
+def _even_out(channel) -> "np.ndarray":
+    """Divide by the brightness of the paper around each point, so shadows go."""
+    small = channel.resize(
+        (max(1, channel.width // 16), max(1, channel.height // 16)), Image.BILINEAR
+    )
+    paper = small.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(4))
+    paper = np.maximum(
+        np.asarray(paper.resize(channel.size, Image.BILINEAR), dtype="float32"), 1
+    )
+    even = np.asarray(channel, dtype="float32") / paper * 255
+    return np.clip(even, 0, 255).astype("uint8")
+
+
+def _light_on_dark(image) -> bool:
+    """True if most letters are brighter than what is around them (dark screenshots).
+
+    A picture that is half dark and half light reads better without inverting.
+    """
+    gray = image.convert("L")
+    gray = gray.resize((max(1, gray.width // 2), max(1, gray.height // 2)), Image.BOX)
+    contrast = np.asarray(gray, dtype="int16") - np.asarray(
+        gray.filter(ImageFilter.BoxBlur(10)), dtype="int16"
+    )
+    return bool((contrast > 40).sum() > 1.25 * (contrast < -40).sum())
+
+
 def ocr_image(image, config) -> str:
     """Read the text in a picture of a page.
 
     Evens out shadows first: in a phone photo, text on the darker side of the
-    paper is otherwise left out without any error. Page segmentation mode 1 also
-    detects pages that are sideways or upside down.
+    paper is otherwise left out without any error. That step takes the brightest
+    spots for paper, so a picture with light letters on a dark background is
+    inverted before it. Each colour is evened by itself and the darkest result
+    kept, because pale blue or orange letters vanish in an ordinary grey copy.
+    Page segmentation mode 1 also detects pages that are sideways or upside down.
     """
-    gray = image.convert("L")
-    small = gray.resize(
-        (max(1, gray.width // 16), max(1, gray.height // 16)), Image.BILINEAR
-    )
-    paper = small.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(4))
-    paper = np.maximum(
-        np.asarray(paper.resize(gray.size, Image.BILINEAR), dtype="float32"), 1
-    )
-    even = np.clip(np.asarray(gray, dtype="float32") / paper * 255, 0, 255)
+    if image.mode != "L":
+        image = image.convert("RGB")
+    if _light_on_dark(image):
+        image = ImageOps.invert(image)
+    even = np.minimum.reduce([_even_out(channel) for channel in image.split()])
     return pytesseract.image_to_string(
-        Image.fromarray(even.astype("uint8")),
+        Image.fromarray(even),
         lang=config.ocr.language,
         config="--psm 1",
         timeout=config.ocr.timeout,

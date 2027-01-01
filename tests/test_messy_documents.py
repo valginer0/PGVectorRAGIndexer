@@ -60,7 +60,7 @@ def test_text_is_split_between_paragraphs(processor, tmp_path, line_end):
     (tmp_path / "a.txt").write_bytes("\n\n".join(paragraphs).replace("\n", line_end).encode())
     chunks = processor.process(str(tmp_path / "a.txt")).get_chunk_texts()
     assert all(len({word for word in ("alpha", "bravo", "delta") if word in c}) == 1 for c in chunks)
-    assert not any("\r" in chunk for chunk in chunks)
+    assert len(chunks) >= 3 and not any("\r" in chunk for chunk in chunks)
 
 
 def test_every_sheet_is_read_and_keeps_leading_zeros(processor, tmp_path):

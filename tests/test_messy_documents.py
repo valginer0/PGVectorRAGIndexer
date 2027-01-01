@@ -107,7 +107,7 @@ def test_csv_with_semicolons_and_decimal_commas(processor, tmp_path):
 
 
 def test_csv_with_long_notes_above_the_table(processor, tmp_path):
-    (tmp_path / "a.csv").write_text("Report\n" * 60 + "Name;Amount\nAnn;123\n")
+    (tmp_path / "a.csv").write_text("Report\n" * 2000 + "Name;Amount\nAnn;123\n")
     assert "Name: Ann, Amount: 123" in text_of(processor, tmp_path / "a.csv")
 
 

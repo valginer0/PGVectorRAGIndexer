@@ -135,15 +135,16 @@ def read_text_file(path: str) -> str:
     """Read a text file saved by any common Windows, Mac or Linux program."""
     data = Path(path).read_bytes()
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", errors="replace")
-    try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        pass
-    try:
-        return data.decode("cp1252")  # Windows, with its curly quotes and dashes
-    except UnicodeDecodeError:
-        return data.decode("latin-1")
+        text = data.decode("utf-16", errors="replace")
+    else:
+        for encoding in ("utf-8-sig", "cp1252", "latin-1"):  # cp1252: Windows, curly quotes
+            try:
+                text = data.decode(encoding)
+                break
+            except UnicodeDecodeError:
+                pass
+    # Paragraphs are found by their empty lines, which Windows writes as \r\n\r\n
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 class NoTextError(LoaderError):

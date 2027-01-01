@@ -184,11 +184,12 @@ async def test_install_server_license_endpoint_rejects_invalid_key(client):
     mock_add.assert_not_called()
 
 @pytest.mark.asyncio
-async def test_get_server_license_keys_endpoint(client):
+async def test_get_server_license_keys_endpoint(client, tmp_path):
     from unittest.mock import patch
     from tests.test_license import _make_key, TEST_SECRET, _make_expired_key
 
     with patch("server_settings_store.get_server_license_keys") as mock_get_keys, \
+         patch("license.get_license_file_path", return_value=tmp_path / "license.key"), \
          patch("license.resolve_verification_context", return_value=(TEST_SECRET, ["HS256"])):
         
         valid_key = _make_key(secret=TEST_SECRET, extra_claims={"kid": "k1", "org": "Valid Org"})

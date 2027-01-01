@@ -115,6 +115,14 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ### 🆕 Latest Fixes (v2.17.7)
 
+- **✅ Reads Scans It Used to Skip**: Scanned pages are read even when the same PDF also has typed text, such as a cover letter. Sideways scans, every page of a TIFF fax and text in the shadow of a phone photo are read too.
+- **✅ Reads Whole Excel and Word Files**: All sheets of an Excel file are indexed, ZIP codes and part numbers keep their leading zeros, and **Select Folder** no longer leaves out Excel and CSV files. In Word files, headers, footers, footnotes, text boxes and pasted scans are read.
+- **✅ Says When Something Could Not Be Read**: The app points out files without readable text, and names the files in a folder whose type it can't index.
+- **✅ Starts Reliably on a New Windows PC**: Setup repairs Rancher Desktop when it refuses RagVault's folders, which could leave the server off after an installation.
+- **✅ Add Older Files Again**: Files indexed with an earlier version keep their old text until you add them again with **Force Reindex**.
+
+### Recent Fixes (v2.17.7)
+
 - **✅ Installs on a New Windows PC**: Setup no longer stops with a wrong "virtualization is disabled" message, and no longer asks for the same restart again and again.
 - **✅ Installs on a New Mac**: The installer asks for your password where you can see it, and downloads a newer Python when the Mac has only Apple's version 3.9. Start it from Terminal; the guide shows the line to type.
 - **✅ License Keys Work on Linux**: A purchased key could be refused with "Permission denied". The app now repairs the folder for it.

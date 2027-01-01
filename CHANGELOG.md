@@ -37,6 +37,11 @@ they are added again with "Force reindex".
 - Errors name the user's file instead of a temporary one, and say in plain words
   when a file is empty, damaged or password-protected. The "Encrypted PDFs"
   button, which no longer appeared, is back
+- **On a new Windows PC the server could stay off after an installation**, and the
+  app's offer to start it failed. Rancher Desktop sometimes starts without
+  translating Windows folder names and then refuses RagVault's folders. Setup and
+  the app now start Rancher Desktop again and retry, and setup says so if the
+  server still doesn't start
 
 ### Changed
 - Scanned PDFs are read several times faster, one page at a time

@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
@@ -1034,7 +1035,10 @@ class SpreadsheetLoader(DocumentLoader):
         widths = [sum(1 for cell in row if cell) for row in rows]
         # The column names come first, except for a title or notes above the table.
         # In a table of two columns, the corner above the row names is often empty.
-        enough = max(widths) // 2 + 1
+        # One row with notes far to the right says nothing about the table, so the
+        # usual width counts. Three names are enough, if the other columns have none.
+        usual = Counter(w for w in widths if w > 1).most_common(1)
+        enough = min((usual[0][0] if usual else 1) // 2 + 1, 3)
         header_index = next(
             i for i, width in enumerate(widths)
             if width >= enough or (width and enough == 2 and not rows[i][0])

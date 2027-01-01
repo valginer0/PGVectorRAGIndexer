@@ -84,6 +84,16 @@ def test_csv_saved_by_european_excel(processor, tmp_path):
     assert "Kunde: Müller, Zip: 02139, Betrag: 1,50" in text_of(processor, tmp_path / "a.csv")
 
 
+@pytest.mark.parametrize("rows", [
+    "Ann,Ohio,5\n" * 3 + "Bob,Iowa,7,see,also,the,other,file,ok\n",
+    "Ann,Ohio,5,a,b,c,d,e\n" * 4,
+])
+def test_column_names_of_a_table_narrower_than_some_rows(processor, tmp_path, rows):
+    (tmp_path / "a.csv").write_text("Name,City,Pay\n" + rows)
+    text = text_of(processor, tmp_path / "a.csv")
+    assert text.count("Name: Ann, City: Ohio, Pay: 5") == rows.count("Ann")
+
+
 def test_csv_row_longer_than_its_column_names(processor, tmp_path):
     (tmp_path / "a.csv").write_text('Name,City\n"Renn, Tobias",Dayton,extra\n')
 

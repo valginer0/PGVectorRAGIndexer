@@ -54,6 +54,15 @@ def scan_pdf(*pages):
 
 # --- Spreadsheets ---
 
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+def test_text_is_split_between_paragraphs(processor, tmp_path, line_end):
+    paragraphs = [f"{word} first line\n{word} second line " * 4 for word in ("alpha", "bravo", "delta")]
+    (tmp_path / "a.txt").write_bytes("\n\n".join(paragraphs).replace("\n", line_end).encode())
+    chunks = processor.process(str(tmp_path / "a.txt")).get_chunk_texts()
+    assert all(len({word for word in ("alpha", "bravo", "delta") if word in c}) == 1 for c in chunks)
+    assert not any("\r" in chunk for chunk in chunks)
+
+
 def test_every_sheet_is_read_and_keeps_leading_zeros(processor, tmp_path):
     book = openpyxl.Workbook()
     book.active.append(["Dept", "Budget"])
@@ -300,12 +309,3 @@ def test_picture_without_text_is_reported(processor, tmp_path):
     document = processor.process(str(tmp_path / "a.jpg"))
 
     assert document.metadata["extraction_warning"] == document_processor.NO_TEXT_WARNING
-
-
-@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
-def test_text_is_split_between_paragraphs(processor, tmp_path, line_end):
-    paragraphs = [f"{word} first line\n{word} second line " * 4 for word in ("alpha", "bravo", "delta")]
-    (tmp_path / "a.txt").write_bytes("\n\n".join(paragraphs).replace("\n", line_end).encode())
-    chunks = processor.process(str(tmp_path / "a.txt")).get_chunk_texts()
-    assert all(len({word for word in ("alpha", "bravo", "delta") if word in c}) == 1 for c in chunks)
-    assert not any("\r" in chunk for chunk in chunks)

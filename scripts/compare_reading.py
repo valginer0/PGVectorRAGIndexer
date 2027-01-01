@@ -3,7 +3,7 @@
     python scripts/compare_reading.py OLD_IMAGE NEW_IMAGE FOLDER
 
 Lists files that the new image reads worse, and then exits with 1: over 5% fewer
-words known from another file or the other reading, or over 20% fewer of any kind.
+words known from another file or the other reading, or over 20% fewer letters and digits.
 The second can be OCR noise that went away, so look at those files. Files are read
 without network, and nothing is saved.
 """
@@ -32,8 +32,9 @@ def read_files(folder):
         try:
             text = " ".join(d.page_content for d in loader.load(str(path)))
         except Exception as error:
-            return {"file": name, "error": type(error).__name__, "words": {}}
-        return {"file": name, "words": Counter(re.findall(r"[^\W\d_]{3,}", text.lower()))}
+            return {"file": name, "error": type(error).__name__, "words": {}, "characters": 0}
+        return {"file": name, "words": Counter(re.findall(r"[^\W\d_]{3,}", text.lower())),
+                "characters": sum(c.isalnum() for c in text)}
 
     paths = sorted(p for p in Path(folder).rglob("*") if p.is_file())
     with ThreadPoolExecutor(4) as pool:
@@ -75,16 +76,17 @@ def main(old_image, new_image, folder):
     if len(unread) == len(old):
         sys.exit("The old image could read no file, so there is nothing to compare.")
     counts = real_word_counts(
-        {name: r["words"] for name, r in old.items()}, {name: r["words"] for name, r in new.items()}
+        {name: r["words"] for name, r in old.items()},
+        {name: r["words"] for name, r in new.items()},
     )
-    every = {name: [sum(r.get(name, {"words": {}})["words"].values()) for r in (old, new)]
+    every = {name: [r[name]["characters"] if name in r else 0 for r in (old, new)]
              for name in old}
     worse = [name for name in counts if reads_worse(counts[name], *every[name])]
     failed = [name for name in old if "error" not in old[name] and "error" in new.get(name, {"error": 1})]
     print(f"{len(old)} files: {sum(c[0] for c in counts.values())} words before, "
           f"{sum(c[1] for c in counts.values())} after. {len(worse)} files read worse.")
     for name in worse:
-        print("  known words {} -> {}, all words {} -> {}: {}".format(
+        print("  known words {} -> {}, all letters and digits {} -> {}: {}".format(
             *counts[name], *every[name], name))
     for name in unread:
         print(f"  not compared, the old image can't read it: {name} ({old[name]['error']})")

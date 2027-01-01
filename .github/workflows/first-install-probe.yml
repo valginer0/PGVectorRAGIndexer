@@ -1,0 +1,24 @@
+name: Published 2.17.8 first install (temporary)
+on:
+  push:
+    branches: ['claude/release-check-179881799918567']
+permissions:
+  contents: read
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [clean, clean2, update]
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: ./.github/first-install/pub.ps1 ${{ matrix.mode }}
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/first-install/mac2.sh published

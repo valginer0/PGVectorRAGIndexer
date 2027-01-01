@@ -203,17 +203,21 @@ verifies it with a built-in public key. **No license = Community edition**
 (team features off). **Team license = Team edition** (users, roles, seat
 watching).
 
-Install the license token one of two ways:
+In the desktop app: **Settings → License → Enter License Key** for the first
+key, **Organization → Licenses → Add License Key** for further ones. On a shared
+server this needs an administrator's API key.
+
+Without the desktop app, install the license token one of two ways:
 
 ```bash
 # Option A — license file on the server host (picked up at startup;
-# docker-compose already mounts this folder into the container):
+# docker-compose already mounts this folder into the container). The file
+# holds one key; add further keys with option B:
 mkdir -p ~/.pgvector-license
 cp license.key ~/.pgvector-license/license.key
 docker compose restart app
 
-# Option B — via the API. Security note: this endpoint only accepts
-# requests from the server machine itself (loopback), even with a key:
+# Option B — via the API, with an administrator's API key. Repeat for each key:
 curl -X POST "http://localhost:8000/api/v1/license/install" \
   -H "X-API-Key: $ADMIN_KEY" -H "Content-Type: application/json" \
   -d '{"license_key": "<token>"}'

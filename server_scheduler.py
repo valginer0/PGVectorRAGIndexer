@@ -244,7 +244,8 @@ class ServerScheduler:
     def _cron_to_seconds(cron: str) -> int:
         """Convert common cron patterns to an interval in seconds.
 
-        Handles: '0 */N * * *' (every N hours), '*/N * * * *' (every N min).
+        Handles: '0 */N * * *' (every N hours), '*/N * * * *' (every N min),
+        '0 * * * *' (every hour), '0 0 * * *' (every day), '* * * * *'.
         Falls back to 6 hours for unrecognized patterns.
         """
         parts = cron.strip().split()
@@ -260,6 +261,16 @@ class ServerScheduler:
             if parts[0].startswith("*/"):
                 minutes = int(parts[0][2:])
                 return minutes * 60
+            if parts[2:] == ["*", "*", "*"]:
+                if parts[:2] == ["*", "*"]:
+                    return 60
+                int(parts[0])  # anything else in the minute field is unrecognized
+                # Every hour: 'M * * * *'
+                if parts[1] == "*":
+                    return 3600
+                # Every day: 'M H * * *'
+                int(parts[1])
+                return 24 * 3600
         except (ValueError, IndexError):
             pass
 

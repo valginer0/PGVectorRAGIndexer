@@ -1,4 +1,5 @@
 import logging
+import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -66,13 +67,41 @@ class LicenseService:
             logger.debug("Could not load license info: %s", e)
             raise LicenseServiceError(f"Failed to load local license details: {e}")
 
-    def install_license(self, key_string: str) -> None:
+    @staticmethod
+    def _prepare_license_dir(dest_dir: Path) -> None:
+        """Make sure the license folder exists and this user can write to it.
+
+        On Linux, Docker creates the folder itself, owned by root, when the
+        containers start before it exists. An empty one can be replaced without
+        root rights, because the home folder around it belongs to the user.
         """
-        Validates, backs up the old key, and writes a new license key to disk.
-        
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        if os.access(dest_dir, os.W_OK | os.X_OK):
+            return
+        try:
+            dest_dir.rmdir()  # refuses to remove a folder that holds anything
+            dest_dir.mkdir()
+            logger.info("Replaced license folder that belonged to another user: %s", dest_dir)
+        except OSError as e:
+            logger.error("License folder is not writable: %s (%s)", dest_dir, e)
+            raise LicenseServiceError(
+                f"RagVault can't write to the license folder {dest_dir}, because it "
+                "belongs to another user.\n\nRun this command in a terminal, then enter "
+                f'the key again:\nsudo chown -R "$USER" "{dest_dir}"'
+            )
+
+    def install_license(self, key_string: str) -> Optional[str]:
+        """
+        Validates, backs up the old key, and writes a new license key to disk,
+        then hands the key to the server.
+
+        Returns:
+            None if the server took the key too, or why it did not.
+
         Raises:
             LicenseServiceError: If validation, disk I/O, or backup fails.
         """
+        key_string = "".join((key_string or "").split())  # emails wrap long keys
         if not key_string:
             raise LicenseServiceError("No license key provided.", is_invalid_key_error=True)
             
@@ -87,7 +116,7 @@ class LicenseService:
 
         # 2. Key is valid, prepare to write
         dest_dir = get_license_dir()
-        dest_dir.mkdir(parents=True, exist_ok=True)
+        self._prepare_license_dir(dest_dir)
         dest_file = dest_dir / "license.key"
         logger.info("Installing license: resolved_path=%s", dest_file)
          
@@ -165,24 +194,29 @@ class LicenseService:
             current.expiry_timestamp,
         )
          
-        # 6. Tell the backend to reload its cached license from disk
-        if self.api_client:
-            try:
-                install_url = f"{self.api_client._base.api_base}/license/install"
-                reload_url = f"{self.api_client._base.api_base}/license/reload"
-                logger.info("Triggering backend license sync: url=%s", install_url)
-                install_resp = self.api_client._base.request(
-                    "POST",
-                    install_url,
-                    json={"license_key": key_string},
-                )
-                logger.info("Backend license sync finished: status=%s", getattr(install_resp, "status_code", None))
-                logger.info("Triggering backend reload: url=%s", reload_url)
-                resp = self.api_client._base.request("POST", reload_url)
-                logger.info("Backend reload finished: status=%s", getattr(resp, "status_code", None))
-                logger.info("Backend license cache reloaded successfully")
-            except Exception as e:
-                logger.warning("Failed to trigger remote backend license reload: %s", e)
+        # 6. Hand the key to the server, which keeps its own list of keys, and
+        #    have it read its license file again. Separate steps: the second one
+        #    still helps if the server refuses the first.
+        if not self.api_client:
+            return None
+        api_base = self.api_client._base.api_base
+        server_error = None
+        try:
+            self.api_client._base.request(
+                "POST",
+                f"{api_base}/license/install",
+                json={"license_key": key_string},
+            )
+            logger.info("Backend license sync finished")
+        except Exception as e:
+            logger.warning("Server did not take the license key: %s", e)
+            server_error = str(e)
+        try:
+            self.api_client._base.request("POST", f"{api_base}/license/reload")
+            logger.info("Backend license cache reloaded successfully")
+        except Exception as e:
+            logger.warning("Failed to trigger remote backend license reload: %s", e)
+        return server_error
 
     def get_current_license_info(self) -> LicenseInfo:
         """Gets the currently active loaded license object."""

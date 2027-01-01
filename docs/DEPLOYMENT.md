@@ -79,6 +79,25 @@ cd PGVectorRAGIndexer
 docker compose up -d
 ```
 
+### Add your license key
+
+Users, roles, the activity log and the other team features start working when
+the server has a Team or Organization license key. Paste the key from your
+license email in the desktop app, connected with an administrator's API key:
+**Settings → License → Enter License Key**. Add further Organization keys under
+**Organization → Licenses → Add License Key**; their seats add up.
+
+Without the desktop app, run on the server:
+
+```bash
+curl -X POST http://localhost:8000/api/v1/license/install \
+  -H "X-API-Key: YOUR_ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"license_key": "YOUR_LICENSE_KEY"}'
+```
+
+Then create the users: see the
+[Access Control Guide](ACCESS_CONTROL_GUIDE.md#3-bootstrap-the-admin-key-and-create-users).
+
 ---
 
 ## Quick Start: Desktop Client (Remote Mode)
@@ -196,10 +215,9 @@ The desktop client checks version compatibility on connect via `GET /api/version
 ### Generate a Key (Server-Side)
 
 ```bash
-# Via API
-curl -X POST http://localhost:8000/api/v1/api-keys \
-  -H "Content-Type: application/json" \
-  -d '{"name": "alice-laptop"}'
+# Via API, with an existing administrator's key
+curl -X POST "http://localhost:8000/api/v1/keys?name=alice-laptop" \
+  -H "X-API-Key: YOUR_ADMIN_KEY"
 
 # Via server-setup.sh
 bash server-setup.sh --generate-key

@@ -689,6 +689,8 @@ def load_all_licenses(
             if is_expired(info.expiry_timestamp):
                 agg_warnings.append(f"Key {info.key_id or '?'}: expired")
                 continue
+            if info.key_id and info.key_id in active_kids:
+                continue  # the same key stored twice counts once
 
             # Optional online revocation check (mirrors load_license behaviour)
             revocation_url = os.environ.get(LICENSE_REVOCATION_URL_ENV, "")

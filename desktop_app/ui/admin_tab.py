@@ -1858,10 +1858,13 @@ class _LicensesPanel(QWidget):
         
         try:
             res = self.api_client._system.remove_server_license(kid)
-            QMessageBox.information(
-                self, "Success", 
-                f"License removed. Total licensed seats is now {res.get('total_licensed_seats', '?')}."
-            )
+            message = f"License removed. Total licensed seats is now {res.get('total_licensed_seats', '?')}."
+            if res.get("still_active_from_file"):
+                message += (
+                    "\n\nThis key still counts, because it is also in the license.key file "
+                    "on the server. Delete that file and restart RagVault to remove it."
+                )
+            QMessageBox.information(self, "Success", message)
             self.refresh()
         except APIError as e:
             QMessageBox.critical(self, "Removal Failed", str(e))

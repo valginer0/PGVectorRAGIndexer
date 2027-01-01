@@ -51,7 +51,7 @@ class SettingsController:
     def install_license(self, key_string: str) -> ControllerResult[EmptyData]:
         """Attempts to install a new license key."""
         try:
-            self.license_service.install_license(key_string)
+            server_error = self.license_service.install_license(key_string)
             info = self.license_service.get_current_license_info()
             resolved_path = get_license_file_path()
              
@@ -62,6 +62,18 @@ class SettingsController:
                     f"Organization: {info.org_name}\n"
                     f"Saved to: {resolved_path}\n\n"
                     f"⚠️ Warning: {info.warning}"
+                )
+                severity = MessageSeverity.WARNING
+                ui_action = UiAction.MESSAGE_BOX_WARNING
+            elif server_error:
+                msg = (
+                    f"Edition: {info.edition.value.title()}\n"
+                    f"Organization: {info.org_name}\n"
+                    f"Saved to: {resolved_path}\n\n"
+                    f"The RagVault server did not take the key: {server_error}\n\n"
+                    "Team features need the key on the server. If the server is not "
+                    "running, start it and enter the key again. On a shared server, "
+                    "an administrator has to add the key."
                 )
                 severity = MessageSeverity.WARNING
                 ui_action = UiAction.MESSAGE_BOX_WARNING

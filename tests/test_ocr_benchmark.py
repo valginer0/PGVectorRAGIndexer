@@ -1,4 +1,4 @@
-"""Reads 20 kinds of pictures and counts the words found, so that no kind gets worse unnoticed.
+"""Reads 21 kinds of pictures and counts the words found, so that no kind gets worse unnoticed.
 
 2.17.8 cleaned every picture before OCR. That rescued phone photos, and its tests
 showed it, but dark screenshots, pale letters and some clean scans lost words.
@@ -132,6 +132,7 @@ PICTURES = {
     "dark editor, small": lambda: editor(12),
     "pale blue letters": lambda: table((150, 205, 255)),
     "orange letters": lambda: table((255, 190, 90)),
+    "pale letters with grain": lambda: table((150, 205, 255)).change(grain(3)),
     "half dark": half_dark,
     "coloured boxes": boxes,
     "clean scan": sheet,
@@ -154,6 +155,7 @@ MINIMUM = {
     "dark editor, small": 246,
     "pale blue letters": 139,
     "orange letters": 139,
+    "pale letters with grain": 139,
     "half dark": 126,
     "coloured boxes": 76,
     "clean scan": 174,

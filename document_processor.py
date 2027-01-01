@@ -83,7 +83,7 @@ SCANNED_PAGE_MAX_TEXT_CHARS = 200
 # Logos and signatures are smaller.
 SCANNED_PAGE_MIN_PIXELS = 400_000
 # Usual difference in brightness (0-255) between neighbouring pixels.
-MAX_GRAIN_OF_SMOOTH_PICTURE = 1
+MAX_GRAIN_OF_SMOOTH_PICTURE = 4
 
 NO_TEXT_WARNING = (
     "No readable text was found in this file. It can be found by its name only."
@@ -194,6 +194,7 @@ def ocr_image(image, config) -> str:
         try:
             results.append(_read_with_score(copy, config, layout, share))
         except RuntimeError as e:  # Also how pytesseract reports a timeout
+            logger.warning(f"One of {len(copies)} readings of a picture failed: {e}")
             problem = e
     if not results:
         raise problem

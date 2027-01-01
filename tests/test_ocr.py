@@ -129,17 +129,17 @@ class TestImageDocumentLoader:
 
         seen = {}
 
-        def fake_image_to_string(image, lang, config, timeout):
-            seen["type"] = type(image)  # not the MPO picture itself
-            seen["mode"] = image.mode
-            return "plate number"
+        def fake_read(image, extensions, lang, timeout):
+            seen["format"] = image.format  # MPO is what Tesseract can't take
+            return ["plate number", "header\n"]
 
-        monkeypatch.setattr(document_processor.pytesseract, "image_to_string", fake_image_to_string)
+        monkeypatch.setattr(document_processor.pytesseract, "run_and_get_multiple_output", fake_read)
+        monkeypatch.setattr(document_processor, "_turned_by", lambda _image, _config: (0, 0.0))
 
         loader = ImageDocumentLoader()
         result = loader.load("phone_photo.jpg", ocr_mode="auto")
 
-        assert seen == {"type": PILImage.Image, "mode": "L"}
+        assert seen["format"] in (None, "PNG")
         assert result[0].page_content == "plate number"
     
     @pytest.mark.skipif(

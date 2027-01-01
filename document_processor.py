@@ -81,6 +81,10 @@ SCANNED_PAGE_MAX_TEXT_CHARS = 200
 # Pictures of a page have at least this many pixels (a Letter page at 72 dpi).
 # Logos and signatures are smaller.
 SCANNED_PAGE_MIN_PIXELS = 400_000
+# Below this, Tesseract has also called upright pages upside down: read both ways.
+SURE_ORIENTATION_CONFIDENCE = 5.0
+# Usual difference in brightness (0-255) between neighbouring pixels.
+MAX_GRAIN_OF_SMOOTH_PICTURE = 1
 
 NO_TEXT_WARNING = (
     "No readable text was found in this file. It can be found by its name only."
@@ -133,27 +137,77 @@ def _light_on_dark(image) -> bool:
     return bool((contrast > 40).sum() > 1.25 * (contrast < -40).sum())
 
 
+def _clean_picture(image) -> "np.ndarray":
+    """Black letters on even white paper, out of a photo, scan or screenshot.
+
+    The evening takes the brightest spots for paper, so a picture with light
+    letters on a dark background is inverted before it. Each colour is evened by
+    itself and the darkest result kept, because pale blue or orange letters
+    vanish in an ordinary grey copy.
+    """
+    if _light_on_dark(image):
+        image = ImageOps.invert(image)
+    return np.minimum.reduce([_even_out(channel) for channel in image.split()])
+
+
+def _turned_by(image, config) -> Tuple[int, float]:
+    """Degrees to turn a page so that it stands upright, and how sure that is."""
+    try:
+        found = pytesseract.image_to_osd(
+            image, timeout=config.ocr.timeout, output_type=pytesseract.Output.DICT
+        )
+        return int(found["rotate"]), float(found["orientation_conf"])
+    except (pytesseract.TesseractError, RuntimeError, KeyError, ValueError):
+        return 0, 0.0  # Too few letters to tell
+
+
+def _read_with_score(image, config) -> Tuple[str, int]:
+    """The text in a picture, and the number of words Tesseract is fairly sure of."""
+    text, table = pytesseract.run_and_get_multiple_output(
+        image, ["txt", "tsv"], lang=config.ocr.language, timeout=config.ocr.timeout
+    )
+    score = 0
+    for line in table.splitlines()[1:]:
+        cells = line.split("\t")
+        if len(cells) == 12 and float(cells[10]) >= 60:
+            score += sum(c.isalnum() for c in cells[11]) >= 3
+    return text, score
+
+
 def ocr_image(image, config) -> str:
     """Read the text in a picture of a page.
 
-    Evens out shadows first: in a phone photo, text on the darker side of the
-    paper is otherwise left out without any error. That step takes the brightest
-    spots for paper, so a picture with light letters on a dark background is
-    inverted before it. Each colour is evened by itself and the darkest result
-    kept, because pale blue or orange letters vanish in an ordinary grey copy.
-    Page segmentation mode 1 also detects pages that are sideways or upside down.
+    Cleans it first: in a phone photo, text on the darker side of the paper is
+    otherwise left out without any error. But some smooth pictures, such as
+    office scans and screenshots, lose lines by that, so they are read both ways
+    and the better result is kept. Grainy ones are not: as they are, they read
+    badly and can take half a minute.
     """
     if image.mode != "L":
         image = image.convert("RGB")
-    if _light_on_dark(image):
-        image = ImageOps.invert(image)
-    even = np.minimum.reduce([_even_out(channel) for channel in image.split()])
-    return pytesseract.image_to_string(
-        Image.fromarray(even),
-        lang=config.ocr.language,
-        config="--psm 1",
-        timeout=config.ocr.timeout,
-    )
+    clean = _clean_picture(image)
+    gray = np.asarray(image.convert("L"), dtype="int16")
+    if np.median(np.abs(np.diff(gray, axis=1))) > MAX_GRAIN_OF_SMOOTH_PICTURE:
+        copies = [Image.fromarray(clean)]
+    elif (np.abs(gray - clean) > 30).mean() > 0.001:
+        copies = [image, Image.fromarray(clean)]
+    else:
+        copies = [image]  # The cleaning changed next to nothing
+
+    turn, sure = max((_turned_by(copy, config) for copy in copies), key=lambda t: t[1])
+    if turn:
+        turned = [copy.rotate(-turn, expand=True) for copy in copies]
+        copies = turned if sure >= SURE_ORIENTATION_CONFIDENCE else copies + turned
+
+    results, problem = [], None
+    for copy in copies:
+        try:
+            results.append(_read_with_score(copy, config))
+        except RuntimeError as e:  # Also how pytesseract reports a timeout
+            problem = e
+    if not results:
+        raise problem
+    return max(results, key=lambda r: r[1])[0]
 
 
 def read_text_file(path: str) -> str:

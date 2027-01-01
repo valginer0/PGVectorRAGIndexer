@@ -341,3 +341,30 @@ def test_photo_with_a_shadow_is_read_to_the_dark_side(processor, tmp_path):
         text_of(processor, tmp_path / "photo.png"),
     )
     assert len(found) >= 0.95 * count
+
+
+@pytest.mark.parametrize("turn, sure, sizes", [
+    (0, 9.0, [(40, 20)] * 2),
+    (90, 9.0, [(20, 40)] * 2),
+    (90, 1.0, [(40, 20)] * 2 + [(20, 40)] * 2),  # not sure, so both ways
+])
+def test_best_reading_is_kept(monkeypatch, turn, sure, sizes):
+    image = Image.new("RGB", (40, 20), "white")
+    monkeypatch.setattr(document_processor, "_clean_picture", lambda _image: np.zeros((20, 40), "uint8"))
+    monkeypatch.setattr(document_processor, "_turned_by", lambda _image, _config: (turn, sure))
+    seen = []
+
+    def read(copy, _config):
+        seen.append(copy.size)
+        return f"copy {len(seen)}", 10 - len(seen)
+
+    monkeypatch.setattr(document_processor, "_read_with_score", read)
+    assert document_processor.ocr_image(image, document_processor.get_config()) == "copy 1"
+    assert seen == sizes
+
+
+@needs_tesseract
+def test_upside_down_scan(processor, tmp_path):
+    image, count = screenshot("white", ["black"], 28)
+    image.rotate(180).save(tmp_path / "upside_down.png")
+    assert text_of(processor, tmp_path / "upside_down.png").count("invoice") >= 20

@@ -56,6 +56,8 @@ _REFERENCE_CANDIDATE = re.compile(r"[A-Za-z0-9]+(?:[-_./][A-Za-z0-9]+)*")
 MAX_DOCUMENTS_PER_REFERENCE = 3
 # How many documents to check for a reference in their text
 REFERENCE_TEXT_CANDIDATES = 100
+# How many passages of such a document to check for the reference
+REFERENCE_PASSAGE_CANDIDATES = 2000
 
 
 def find_references(query_text: str) -> Tuple[List[List[str]], bool]:
@@ -654,7 +656,20 @@ class BackendLanceDBAdapter:
             
             # Cap child retrieval per parent to prevent a single document from dominating results
             limit_val = min(child_limit, self.MAX_CHUNKS_PER_PARENT)
-            per_parent_rows = chunk_search.limit(limit_val).to_arrow().to_pylist()
+            if doc_id in reference_matches:
+                # The passage with the number, not just the document: a number means
+                # nothing to the embedding, so in a long price list the passages
+                # closest to it were other rows.
+                chunk_search = chunk_search.limit(REFERENCE_PASSAGE_CANDIDATES)
+                per_parent_rows = chunk_search.to_arrow().to_pylist()
+                for row in per_parent_rows:
+                    row["has_reference"] = any(
+                        contains_reference(row["text_content"], parts) for parts in references
+                    )
+                per_parent_rows.sort(key=lambda row: not row["has_reference"])
+                per_parent_rows = per_parent_rows[:limit_val]
+            else:
+                per_parent_rows = chunk_search.limit(limit_val).to_arrow().to_pylist()
             stratified_rows.extend(per_parent_rows)
             
         if min_score is not None:
@@ -668,6 +683,7 @@ class BackendLanceDBAdapter:
         stratified_rows.sort(
             key=lambda row: (
                 parent_ranks.get(row["document_id"], len(parent_ranks) + 1),
+                not row.get("has_reference", False),
                 float(row.get("_distance", 1.0))
             )
         )
@@ -694,6 +710,7 @@ class BackendLanceDBAdapter:
                 "metadata": metadata,
                 "parent_rank": parent_ranks.get(row["document_id"]),
                 "reference_match": reference_matches.get(row["document_id"], 0),
+                "has_reference": row.get("has_reference", False),
             })
             
         return formatted_results

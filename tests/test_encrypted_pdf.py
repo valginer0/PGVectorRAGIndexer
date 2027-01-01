@@ -24,6 +24,7 @@ class TestEncryptedPDFDetection:
             # Mock an encrypted PDF
             mock_reader = MagicMock()
             mock_reader.is_encrypted = True
+            mock_reader.decrypt.return_value = 0  # needs a password
             mock_pdf_reader.return_value = mock_reader
             
             loader = PDFDocumentLoader()
@@ -100,6 +101,7 @@ class TestEncryptedPDFAPI:
         with patch('pypdf.PdfReader') as mock_reader:
             mock_instance = MagicMock()
             mock_instance.is_encrypted = True
+            mock_instance.decrypt.return_value = 0  # needs a password
             mock_reader.return_value = mock_instance
             
             # Upload a fake PDF
@@ -121,6 +123,7 @@ class TestIndexerCLI:
         with patch('pypdf.PdfReader') as mock_pdf_reader:
             mock_reader = MagicMock()
             mock_reader.is_encrypted = True
+            mock_reader.decrypt.return_value = 0  # needs a password
             mock_pdf_reader.return_value = mock_reader
             
             from indexer_v2 import DocumentIndexer

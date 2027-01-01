@@ -4,8 +4,10 @@ Document processing module for loading, chunking, and preparing documents.
 Supports multiple document formats with extensible loader architecture.
 """
 
+import csv
 import hashlib
 import inspect
+import io
 import logging
 import os
 import re
@@ -20,9 +22,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import mimetypes
 from xml.etree import ElementTree as ET
 
+import numpy as np
 import pandas as pd
 from langchain_community.document_loaders import (
-    TextLoader,
     PyPDFLoader,
     WebBaseLoader,
     UnstructuredFileLoader
@@ -42,14 +44,16 @@ except ImportError:
 # OCR support (optional - graceful fallback if not installed)
 try:
     import pytesseract
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageFilter, ImageOps, ImageSequence
     from pdf2image import convert_from_path
     OCR_AVAILABLE = True
 except ImportError:
     OCR_AVAILABLE = False
     pytesseract = None
     Image = None
+    ImageFilter = None
     ImageOps = None
+    ImageSequence = None
     convert_from_path = None
 
 try:
@@ -71,6 +75,17 @@ logger = logging.getLogger(__name__)
 WEB_LOAD_TIMEOUT_SECONDS = 30
 DOC_CONVERSION_TIMEOUT_SECONDS = 180
 
+# A page with less text than this and a large picture is taken for a scan that
+# only has a typed stamp or page number on it, so the picture is read too.
+SCANNED_PAGE_MAX_TEXT_CHARS = 200
+# Pictures of a page have at least this many pixels (a Letter page at 72 dpi).
+# Logos and signatures are smaller.
+SCANNED_PAGE_MIN_PIXELS = 400_000
+
+NO_TEXT_WARNING = (
+    "No readable text was found in this file. It can be found by its name only."
+)
+
 
 class DocumentProcessingError(Exception):
     """Base exception for document processing errors."""
@@ -89,6 +104,50 @@ class LoaderError(DocumentProcessingError):
 
 class EncryptedPDFError(DocumentProcessingError):
     """Exception for password-protected PDF files that cannot be indexed."""
+    pass
+
+
+def ocr_image(image, config) -> str:
+    """Read the text in a picture of a page.
+
+    Evens out shadows first: in a phone photo, text on the darker side of the
+    paper is otherwise left out without any error. Page segmentation mode 1 also
+    detects pages that are sideways or upside down.
+    """
+    gray = image.convert("L")
+    small = gray.resize(
+        (max(1, gray.width // 16), max(1, gray.height // 16)), Image.BILINEAR
+    )
+    paper = small.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(4))
+    paper = np.maximum(
+        np.asarray(paper.resize(gray.size, Image.BILINEAR), dtype="float32"), 1
+    )
+    even = np.clip(np.asarray(gray, dtype="float32") / paper * 255, 0, 255)
+    return pytesseract.image_to_string(
+        Image.fromarray(even.astype("uint8")),
+        lang=config.ocr.language,
+        config="--psm 1",
+        timeout=config.ocr.timeout,
+    )
+
+
+def read_text_file(path: str) -> str:
+    """Read a text file saved by any common Windows, Mac or Linux program."""
+    data = Path(path).read_bytes()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode("cp1252")  # Windows, with its curly quotes and dashes
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
+class NoTextError(LoaderError):
+    """The file could be opened but holds no text."""
     pass
 
 
@@ -142,22 +201,11 @@ class TextDocumentLoader(DocumentLoader):
     def load(self, source_uri: str) -> List[Document]:
         """Load text file with encoding detection."""
         try:
-            # Try default utf-8 first
-            loader = TextLoader(source_uri, encoding='utf-8')
-            return loader.load()
-        except Exception:
-            try:
-                # Try autodetect encoding
-                loader = TextLoader(source_uri, autodetect_encoding=True)
-                return loader.load()
-            except Exception:
-                try:
-                    # Fallback to latin-1 (common for Windows logs)
-                    loader = TextLoader(source_uri, encoding='latin-1')
-                    return loader.load()
-                except Exception as e:
-                    logger.error(f"Failed to load text file {source_uri}: {e}")
-                    raise LoaderError(f"Text loading failed: {e}")
+            text = read_text_file(source_uri)
+        except OSError as e:
+            logger.error(f"Failed to load text file {source_uri}: {e}")
+            raise LoaderError(f"Text loading failed: {e}")
+        return [Document(page_content=text, metadata={'source': source_uri})]
     
     def get_metadata(self, source_uri: str) -> Dict[str, Any]:
         """Get text file metadata."""
@@ -194,7 +242,9 @@ class PDFDocumentLoader(DocumentLoader):
         try:
             from pypdf import PdfReader
             reader = PdfReader(source_uri)
-            if reader.is_encrypted:
+            # Many bank statements and forms open without a password and only
+            # restrict printing or editing. Those can be read.
+            if reader.is_encrypted and not reader.decrypt(""):
                 logger.warning(f"PDF is password-protected: {source_uri}")
                 raise EncryptedPDFError(
                     f"PDF is password-protected and cannot be indexed: {source_uri}"
@@ -215,6 +265,8 @@ class PDFDocumentLoader(DocumentLoader):
                 total_text = ''.join(doc.page_content for doc in documents)
                 if total_text.strip() and len(total_text.strip()) > 50:
                     logger.debug(f"PDF has native text ({len(total_text)} chars)")
+                    if ocr_mode == 'auto':
+                        self._add_scanned_pages(source_uri, documents)
                     return documents
                 
                 # If skip mode, return what we have (even if empty)
@@ -236,27 +288,80 @@ class PDFDocumentLoader(DocumentLoader):
             logger.error(f"Failed to load PDF {source_uri}: {e}")
             raise LoaderError(f"PDF loading failed: {e}")
     
+    @staticmethod
+    def _ocr_page(source_uri: str, page_num: int) -> str:
+        """Read one page with OCR.
+
+        One page at a time keeps long scans out of memory. Without ``fmt='png'``:
+        compressing a scanned page to PNG took far longer than reading it.
+        """
+        config = get_config()
+        images = convert_from_path(
+            source_uri, dpi=config.ocr.dpi, first_page=page_num, last_page=page_num
+        )
+        return "\n".join(ocr_image(image, config) for image in images)
+
+    def _add_scanned_pages(self, source_uri: str, documents: List[Document]) -> None:
+        """Read the scanned pages of a PDF whose other pages have typed text.
+
+        Without this, a typed cover letter or a typed stamp on each page hides a
+        scanned contract: the file counts as readable and the scan is left out.
+        """
+        from pypdf import PdfReader
+
+        reader = PdfReader(source_uri)
+        if reader.is_encrypted:
+            reader.decrypt("")
+        unread = []
+        for index, document in enumerate(documents):
+            if len(document.page_content.strip()) >= SCANNED_PAGE_MAX_TEXT_CHARS:
+                continue
+            page_index = document.metadata.get('page', index)
+            try:
+                if self._picture_pixels(reader.pages[page_index]) < SCANNED_PAGE_MIN_PIXELS:
+                    continue
+                if not OCR_AVAILABLE:
+                    raise LoaderError("OCR not available")
+                text = self._ocr_page(source_uri, page_index + 1).strip()
+            except Exception as e:
+                logger.warning(f"Could not read scanned page {page_index + 1} of {source_uri}: {e}")
+                unread.append(str(page_index + 1))
+                continue
+            if text:
+                document.page_content = f"{document.page_content.strip()}\n\n{text}".strip()
+                document.metadata['extraction_method'] = 'ocr'
+        if unread:
+            documents[0].metadata['extraction_warning'] = (
+                f"Scanned pages that could not be read: {', '.join(unread)}."
+            )
+
+    @classmethod
+    def _picture_pixels(cls, container, depth: int = 0) -> int:
+        """Pixels of all pictures on a PDF page, without decoding them."""
+        resources = container.get("/Resources")
+        resources = resources.get_object() if resources is not None else {}
+        objects = resources.get("/XObject")
+        total = 0
+        for item in (objects.get_object() if objects is not None else {}).values():
+            item = item.get_object()
+            if item.get("/Subtype") == "/Image":
+                total += int(item.get("/Width", 0)) * int(item.get("/Height", 0))
+            elif item.get("/Subtype") == "/Form" and depth < 3:
+                total += cls._picture_pixels(item, depth + 1)
+        return total
+
     def _extract_with_ocr(self, source_uri: str) -> List[Document]:
         """Extract text from PDF using OCR."""
-        config = get_config()
+        from pypdf import PdfReader
         documents = []
         
         try:
-            # Convert PDF pages to images
-            images = convert_from_path(
-                source_uri,
-                dpi=config.ocr.dpi,
-                fmt='png'
-            )
-            
-            for page_num, image in enumerate(images, start=1):
-                # Run OCR on each page
-                text = pytesseract.image_to_string(
-                    image,
-                    lang=config.ocr.language,
-                    timeout=config.ocr.timeout
-                )
-                
+            reader = PdfReader(source_uri)
+            if reader.is_encrypted:
+                reader.decrypt("")
+            page_count = len(reader.pages)
+            for page_num in range(1, page_count + 1):
+                text = self._ocr_page(source_uri, page_num)
                 if text.strip():
                     documents.append(Document(
                         page_content=text,
@@ -266,6 +371,14 @@ class PDFDocumentLoader(DocumentLoader):
                             'extraction_method': 'ocr'
                         }
                     ))
+            
+            # Said only if other pages could be read; otherwise the whole file
+            # is reported as having no text.
+            missing = page_count - len(documents)
+            if documents and missing:
+                documents[0].metadata['extraction_warning'] = (
+                    f"No readable text was found on {missing} of {page_count} pages."
+                )
             
             logger.info(f"OCR extracted {len(documents)} pages from PDF")
             return documents
@@ -313,36 +426,44 @@ class ImageDocumentLoader(DocumentLoader):
         
         try:
             config = get_config()
-            image = self._open_image_for_ocr(source_uri)
+            # Faxes and scanners save several pages in one TIFF file.
+            documents = []
+            with Image.open(source_uri) as source:
+                page_count = getattr(source, "n_frames", 1)
+                if source.format not in ("TIFF", "GIF"):
+                    page_count = 1  # MPO photos hold a second, smaller copy
+                for page_num, frame in enumerate(ImageSequence.Iterator(source), start=1):
+                    if page_num > page_count:
+                        break
+                    image = self._normalize_image_for_ocr(frame)
+                    text = ocr_image(image, config)
+                    if not text.strip():
+                        continue
+                    metadata = {
+                        'source': source_uri,
+                        'extraction_method': 'ocr',
+                        'image_format': image.format,
+                        'image_size': f"{image.width}x{image.height}"
+                    }
+                    if page_count > 1:
+                        metadata['page'] = page_num
+                    documents.append(Document(page_content=text, metadata=metadata))
             
-            # Run OCR
-            text = pytesseract.image_to_string(
-                image,
-                lang=config.ocr.language,
-                timeout=config.ocr.timeout
-            )
-            
-            if not text.strip():
+            if not documents:
                 logger.warning(f"No text extracted from image: {source_uri}")
-                return []
-            
-            return [Document(
-                page_content=text,
-                metadata={
-                    'source': source_uri,
-                    'extraction_method': 'ocr',
-                    'image_format': image.format,
-                    'image_size': f"{image.width}x{image.height}"
-                }
-            )]
+            elif len(documents) < page_count:
+                documents[0].metadata['extraction_warning'] = (
+                    f"No readable text was found on {page_count - len(documents)} "
+                    f"of {page_count} pages."
+                )
+            return documents
             
         except Exception as e:
             logger.error(f"Failed to OCR image {source_uri}: {e}")
             raise LoaderError(f"Image OCR failed: {e}")
 
-    def _open_image_for_ocr(self, source_uri: str):
-        """Open and normalize image data to a tesseract-safe in-memory PNG."""
-        image = Image.open(source_uri)
+    def _normalize_image_for_ocr(self, image):
+        """Normalize image data to a tesseract-safe in-memory PNG."""
         image = ImageOps.exif_transpose(image)
 
         if image.mode not in ("RGB", "L"):
@@ -404,16 +525,85 @@ class OfficeDocumentLoader(DocumentLoader):
         """Check if source is an Office document."""
         return any(source_uri.lower().endswith(ext) for ext in self.SUPPORTED_EXTENSIONS)
     
-    def load(self, source_uri: str) -> List[Document]:
+    def load(self, source_uri: str, ocr_mode: str = 'auto') -> List[Document]:
         """Load Office document based on extension."""
         lowered = source_uri.lower()
-        if lowered.endswith(('.doc', '.docx')):
+        if lowered.endswith('.docx'):
+            return self._load_docx_with_pictures(source_uri, ocr_mode)
+        if lowered.endswith('.doc'):
             return self._load_word_document(source_uri)
         if lowered.endswith('.html'):
-            return self._load_doc_with_unstructured(source_uri)
+            return self._load_html(source_uri)
         if lowered.endswith('.pptx'):
             return self._load_pptx_document(source_uri)
         raise UnsupportedFormatError(f"Unsupported office extension for loader: {source_uri}")
+
+    def _load_docx_with_pictures(self, source_uri: str, ocr_mode: str) -> List[Document]:
+        """Load a .docx file, and read scans pasted into one with little text."""
+        try:
+            documents = self._load_word_document(source_uri)
+        except NoTextError:
+            documents = []
+        text_length = sum(len(doc.page_content) for doc in documents)
+        if ocr_mode != 'skip' and OCR_AVAILABLE and text_length < SCANNED_PAGE_MAX_TEXT_CHARS:
+            documents = documents + self._read_docx_pictures(source_uri)
+        if not documents:
+            raise NoTextError("No textual content could be extracted from the Word document.")
+        return documents
+
+    @staticmethod
+    def _read_docx_pictures(source_uri: str) -> List[Document]:
+        config = get_config()
+        documents = []
+        with zipfile.ZipFile(source_uri) as archive:
+            for name in sorted(archive.namelist()):
+                if not name.startswith("word/media/"):
+                    continue
+                try:
+                    with Image.open(io.BytesIO(archive.read(name))) as image:
+                        if image.width * image.height < SCANNED_PAGE_MIN_PIXELS:
+                            continue
+                        text = ocr_image(ImageOps.exif_transpose(image), config)
+                except Exception as exc:  # for example a vector drawing
+                    logger.warning(f"Could not read picture {name} in {source_uri}: {exc}")
+                    continue
+                if text.strip():
+                    documents.append(Document(
+                        page_content=text,
+                        metadata={'source': source_uri, 'extraction_method': 'ocr'},
+                    ))
+        return documents
+
+    @staticmethod
+    def _load_html(source_uri: str) -> List[Document]:
+        """Extract the text of a saved web page.
+
+        Not with unstructured: it downloads a language model from GitHub when
+        first used, so web pages could not be indexed without internet.
+        """
+        from bs4 import BeautifulSoup
+
+        # As bytes, so that the encoding named in the page is used
+        soup = BeautifulSoup(Path(source_uri).read_bytes(), "html.parser")
+        for tag in soup(["script", "style", "noscript", "template"]):
+            tag.decompose()
+        for tag in soup(["td", "th"]):
+            tag.append("\t")
+        for tag in soup(["br", "hr"]):
+            tag.replace_with("\n")
+        for tag in soup([
+            "title", "p", "div", "section", "article", "header", "footer", "li", "ul", "ol",
+            "table", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "dt", "dd",
+        ]):
+            tag.insert(0, "\n")
+            tag.append("\n")
+        lines = (
+            re.sub(r"[^\S\t]+", " ", line).strip() for line in soup.get_text().splitlines()
+        )
+        text = "\n".join(line for line in lines if line)
+        if not text:
+            raise NoTextError("No text was found in the web page.")
+        return [Document(page_content=text, metadata={'source': source_uri})]
 
     def _load_pptx_document(self, source_uri: str) -> List[Document]:
         if Presentation is None:
@@ -644,6 +834,70 @@ class OfficeDocumentLoader(DocumentLoader):
 
         return Path(temp_path)
 
+    @classmethod
+    def _docx_segments(cls, root) -> List[str]:
+        """Text of the paragraphs and table rows under a Word element, in order.
+
+        python-docx's own lists leave out text boxes, form fields, accepted or
+        pending insertions and tables within tables, and put tables after the text.
+        """
+        segments: List[str] = []
+
+        def name(element) -> str:
+            tag = element.tag
+            return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+        def paragraph(element) -> None:
+            parts: List[str] = []
+            boxes: List[Any] = []
+
+            def collect(node) -> None:
+                for child in node:
+                    kind = name(child)
+                    if kind == "t":
+                        parts.append(child.text or "")
+                    elif kind in ("tab", "ptab"):
+                        parts.append("\t")
+                    elif kind in ("br", "cr"):
+                        parts.append("\n")
+                    elif kind == "noBreakHyphen":
+                        parts.append("-")
+                    elif kind == "txbxContent":
+                        boxes.append(child)
+                    # Fallback repeats a text box for old versions of Word
+                    elif kind not in ("pPr", "rPr", "del", "moveFrom", "Fallback"):
+                        collect(child)
+
+            collect(element)
+            text = "".join(parts).strip()
+            if text:
+                segments.append(text)
+            for box in boxes:
+                walk(box)
+
+        def walk(node) -> None:
+            for child in node:
+                kind = name(child)
+                if kind == "p":
+                    paragraph(child)
+                elif kind == "tr":
+                    cells = [" ".join(cls._docx_segments(cell)) for cell in cells_of(child)]
+                    row = "\t".join(cell for cell in cells if cell)
+                    if row:
+                        segments.append(row)
+                elif kind not in ("del", "moveFrom", "Fallback"):
+                    walk(child)
+
+        def cells_of(row):
+            for child in row:
+                if name(child) == "tc":
+                    yield child
+                else:  # a form field can hold a cell
+                    yield from cells_of(child)
+
+        walk(root)
+        return segments
+
     def _extract_docx_documents(self, source_uri: str, *, original_source: Optional[str] = None) -> List[Document]:
         try:
             doc = DocxDocument(source_uri)
@@ -651,22 +905,27 @@ class OfficeDocumentLoader(DocumentLoader):
             logger.error(f"Failed to load Word document {source_uri}: {exc}")
             raise LoaderError(f"Word document loading failed: {exc}")
 
-        text_segments: List[str] = []
+        headers: List[str] = []
+        footers: List[str] = []
+        for section in doc.sections:
+            for part, found in (
+                (section.header, headers), (section.first_page_header, headers),
+                (section.footer, footers), (section.first_page_footer, footers),
+            ):
+                for segment in self._docx_segments(part._element):
+                    # Not page numbers
+                    if segment not in found and re.search(r"[^\W\d_]{2}", segment):
+                        found.append(segment)
 
-        for paragraph in doc.paragraphs:
-            cleaned = paragraph.text.strip()
-            if cleaned:
-                text_segments.append(cleaned)
+        text_segments = self._docx_segments(doc.element.body)
+        for relation in doc.part.rels.values():
+            if not relation.is_external and relation.reltype.endswith(("/footnotes", "/endnotes")):
+                text_segments.extend(self._docx_segments(ET.fromstring(relation.target_part.blob)))
 
-        for table in doc.tables:
-            for row in table.rows:
-                row_text = [cell.text.strip() for cell in row.cells if cell.text.strip()]
-                if row_text:
-                    text_segments.append("\t".join(row_text))
-
-        full_text = "\n\n".join(text_segments).strip()
+        # A letterhead alone doesn't make a file readable, but it is worth finding.
+        full_text = "\n\n".join(headers + text_segments + footers).strip()
         if not full_text:
-            raise LoaderError("No textual content could be extracted from the Word document.")
+            raise NoTextError("No textual content could be extracted from the Word document.")
 
         metadata_source = original_source or source_uri
         return [Document(page_content=full_text, metadata={'source': metadata_source})]
@@ -722,29 +981,86 @@ class SpreadsheetLoader(DocumentLoader):
     def load(self, source_uri: str) -> List[Document]:
         """Load spreadsheet and convert to documents."""
         try:
-            # Read spreadsheet
             if source_uri.lower().endswith('.csv'):
-                df = pd.read_csv(source_uri)
+                sheets = {"": self._read_csv_rows(source_uri)}
             else:
-                df = pd.read_excel(source_uri)
+                # Every sheet, and as text: numbers would lose the leading zeros
+                # of ZIP codes, part numbers and account numbers.
+                frames = pd.read_excel(source_uri, sheet_name=None, header=None, dtype=str)
+                sheets = {
+                    str(name): frame.fillna("").values.tolist() for name, frame in frames.items()
+                }
             
-            # Convert rows to text documents
+            filled = {
+                name: rows for name, rows in sheets.items()
+                if any(str(cell).strip() for row in rows for cell in row)
+            }
             documents = []
-            for index, row in df.iterrows():
-                # Create descriptive text from row
-                text = f"Row {index + 1}: " + ", ".join(
-                    [f"{col}: {val}" for col, val in row.items() if pd.notna(val)]
-                )
-                doc = Document(
-                    page_content=text,
-                    metadata={'row_index': index, 'source': source_uri}
-                )
-                documents.append(doc)
+            for name, rows in filled.items():
+                label = f"Sheet {name}, " if len(filled) > 1 else ""
+                documents.extend(self._rows_to_documents(rows, label, source_uri))
             
             return documents
         except Exception as e:
             logger.error(f"Failed to load spreadsheet {source_uri}: {e}")
             raise LoaderError(f"Spreadsheet loading failed: {e}")
+
+    @staticmethod
+    def _read_csv_rows(source_uri: str) -> List[List[str]]:
+        """Read a CSV file with any common separator and uneven rows."""
+        text = read_text_file(source_uri)
+        csv.field_size_limit(2**31 - 1)
+
+        def score(separator: str) -> Tuple[int, int]:
+            # The separator that splits the most lines into the same number of columns
+            widths = []
+            for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator):
+                if len(row) > 1:
+                    widths.append(len(row))
+                if len(widths) >= 50:
+                    break
+            if not widths:
+                return 0, 0
+            usual = max(set(widths), key=lambda width: (widths.count(width), width))
+            return widths.count(usual), usual
+
+        separator = max(",;\t|", key=score)
+        return list(csv.reader(io.StringIO(text, newline=""), delimiter=separator))
+
+    @staticmethod
+    def _rows_to_documents(rows: List[List[Any]], label: str, source_uri: str) -> List[Document]:
+        """One document per row, each value with its column name."""
+        rows = [[str(cell).strip() for cell in row] for row in rows]
+        widths = [sum(1 for cell in row if cell) for row in rows]
+        # The column names come first, except for a title or notes above the table.
+        # In a table of two columns, the corner above the row names is often empty.
+        enough = max(widths) // 2 + 1
+        header_index = next(
+            i for i, width in enumerate(widths)
+            if width >= enough or (width and enough == 2 and not rows[i][0])
+        )
+        header = rows[header_index]
+
+        def document(text: str, row_index: int) -> Document:
+            return Document(
+                page_content=text, metadata={'row_index': row_index, 'source': source_uri}
+            )
+
+        documents = [
+            document(label + ", ".join(cell for cell in row if cell), 0)
+            for row in rows[:header_index] if any(row)
+        ]
+        data = rows[header_index + 1:]
+        if not any(any(row) for row in data):
+            documents.append(document(label + ", ".join(cell for cell in header if cell), 0))
+        for index, row in enumerate(data):
+            values = [
+                f"{header[i] if i < len(header) and header[i] else f'Column {i + 1}'}: {value}"
+                for i, value in enumerate(row) if value
+            ]
+            if values:
+                documents.append(document(f"{label}Row {index + 1}: " + ", ".join(values), index))
+        return documents
     
     def get_metadata(self, source_uri: str) -> Dict[str, Any]:
         """Get spreadsheet metadata."""
@@ -876,6 +1192,26 @@ class DocumentProcessor:
                 f"Unsupported file: {path.name} (extension: {path.suffix})"
             )
     
+    @staticmethod
+    def _unreadable_file_problem(source_uri: str) -> Optional[str]:
+        """Say in plain words why a file can't be read, if its first bytes show it."""
+        if source_uri.startswith(('http://', 'https://')) or not os.path.isfile(source_uri):
+            return None
+        with open(source_uri, 'rb') as f:
+            start = f.read(8)
+        if not start:
+            return "The file is empty (0 bytes)."
+        if Path(source_uri).suffix.lower() in ('.docx', '.xlsx', '.pptx'):
+            if start == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+                return (
+                    "The file is password-protected, or an old Office file with a new "
+                    "extension. Save it without a password in the current format and "
+                    "add it again."
+                )
+            if not zipfile.is_zipfile(source_uri):
+                return "The file is damaged or is not a real Office file."
+        return None
+    
     # File extensions that are purely image-based (always need OCR)
     IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.tiff', '.tif', '.bmp', '.webp'}
     
@@ -910,9 +1246,9 @@ class DocumentProcessor:
                 from pypdf import PdfReader
                 reader = PdfReader(source_uri)
                 
-                # Check if encrypted (can't determine, let it process)
-                if reader.is_encrypted:
-                    return False  # Will fail with EncryptedPDFError later
+                # Locked with a password: will fail with EncryptedPDFError later
+                if reader.is_encrypted and not reader.decrypt(""):
+                    return False
                 
                 # Try to extract text from first few pages
                 text_found = False
@@ -971,6 +1307,10 @@ class DocumentProcessor:
         # Validate source
         self._validate_source(source_uri)
         
+        problem = self._unreadable_file_problem(source_uri)
+        if problem:
+            raise LoaderError(problem)
+        
         # Calculate file hash if it's a local file. Upload endpoints may pass a
         # precomputed hash so large files are not read twice before parsing.
         metadata_overrides = custom_metadata or {}
@@ -1021,6 +1361,14 @@ class DocumentProcessor:
                 raise cause
             raise DocumentProcessingError(f"Document loading failed: {e}") from e
         
+        # Kept with the document, so that the app can tell the user.
+        warnings = [
+            doc.metadata.pop('extraction_warning') for doc in documents
+            if 'extraction_warning' in doc.metadata
+        ]
+        if any(doc.metadata.get('content_warning') == 'no_text_extracted' for doc in documents):
+            warnings.append(NO_TEXT_WARNING)
+        
         # Split into chunks
         try:
             chunks = self.text_splitter.split_documents(documents)
@@ -1045,6 +1393,9 @@ class DocumentProcessor:
             'file_hash': file_hash,
             'processed_at': datetime.now(timezone.utc).isoformat()
         })
+        
+        if warnings:
+            metadata['extraction_warning'] = " ".join(warnings)
         
         # Add custom metadata
         if custom_metadata:

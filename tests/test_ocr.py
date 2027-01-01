@@ -129,8 +129,8 @@ class TestImageDocumentLoader:
 
         seen = {}
 
-        def fake_image_to_string(image, lang, timeout):
-            seen["format"] = image.format
+        def fake_image_to_string(image, lang, config, timeout):
+            seen["type"] = type(image)  # not the MPO picture itself
             seen["mode"] = image.mode
             return "plate number"
 
@@ -139,7 +139,7 @@ class TestImageDocumentLoader:
         loader = ImageDocumentLoader()
         result = loader.load("phone_photo.jpg", ocr_mode="auto")
 
-        assert seen == {"format": "PNG", "mode": "RGB"}
+        assert seen == {"type": PILImage.Image, "mode": "L"}
         assert result[0].page_content == "plate number"
     
     @pytest.mark.skipif(
@@ -254,7 +254,7 @@ class TestDocumentProcessorOCRIntegration:
         from document_processor import DocumentProcessor, LoaderError
 
         text_path = tmp_path / "empty.txt"
-        text_path.write_text("", encoding="utf-8")
+        text_path.write_text(" \n", encoding="utf-8")
 
         class EmptyTextLoader:
             def can_load(self, _source_uri):

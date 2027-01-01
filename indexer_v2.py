@@ -170,6 +170,7 @@ class DocumentIndexer:
                 'source_uri': source_uri,
                 'chunks_indexed': len(chunks_data),
                 'metadata': processed_doc.metadata,
+                'message': processed_doc.metadata.get('extraction_warning'),
                 'indexed_at': processed_doc.processed_at.isoformat()
             }
 

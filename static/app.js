@@ -284,10 +284,12 @@ async function uploadFile(file, forceReindex, container, customSourceUri = null)
         progressPercent.textContent = '100%';
 
         if (response.ok) {
-            progressStatus.textContent = `Indexed ${data.chunks_indexed} chunks`;
+            progressStatus.textContent = data.status === 'success' && data.message
+                ? `Indexed, but: ${data.message}`
+                : `Indexed ${data.chunks_indexed} chunks`;
             progressStatus.classList.add('success');
         } else {
-            progressStatus.textContent = `${data.detail || 'Upload failed'}`;
+            progressStatus.textContent = `${data.message || data.detail || 'Upload failed'}`;
             progressStatus.classList.add('error');
         }
     } catch (error) {

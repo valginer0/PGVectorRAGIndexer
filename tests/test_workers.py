@@ -191,3 +191,27 @@ def test_upload_worker_cancellation(qapp, mock_api_client):
     # Should not process any files
     assert len(file_finished_signals) == 0
     assert mock_api_client.upload_document.call_count == 0
+
+
+def test_upload_worker_passes_on_what_the_server_said(mock_api_client, tmp_path):
+    from desktop_app.utils.errors import APIError
+
+    files = [tmp_path / "scan.pdf", tmp_path / "locked.pdf"]
+    for path in files:
+        path.write_bytes(b"x")
+    mock_api_client.get_document_metadata.return_value = None
+    mock_api_client.upload_document.side_effect = [
+        {"status": "success", "message": "No readable text was found."},
+        APIError("PDF is password-protected and cannot be indexed: locked.pdf", status_code=400),
+    ]
+    worker = UploadWorker(
+        mock_api_client,
+        [{"path": path, "full_path": str(path), "force_reindex": False} for path in files],
+    )
+    finished = []
+    worker.file_finished.connect(lambda i, success, message: finished.append((success, message)))
+
+    worker.run()
+
+    assert finished[0] == (True, "[WARNING]No readable text was found.")
+    assert finished[1][0] is False and finished[1][1].startswith("[ENCRYPTED_PDF]")

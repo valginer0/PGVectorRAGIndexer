@@ -555,8 +555,9 @@ class DocumentRetriever:
                 source_uri=row["source_uri"],
                 distance=row["distance"],
                 relevance_score=relevance_score,
-                # Above every other result, also when results are grouped by file
-                rank_score=relevance_score + reference_match,
+                # Above every other result, also when results are grouped by file,
+                # and the passage with the number above others of the same file
+                rank_score=relevance_score + 2 * reference_match + bool(row.get("has_reference")),
                 metadata=row.get("metadata"),
                 document_type=row.get("metadata", {}).get("type")
             ))

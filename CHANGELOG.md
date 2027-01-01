@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+Found by indexing the kind of files a small office has: scans, phone photos and
+exports from other programs. Files already indexed keep their old text until
+they are added again with "Force reindex".
+- **Scanned pages were left out without any notice** when the same PDF also had
+  typed text, such as a cover letter or a DocuSign line on each page. They are
+  now read, and the app says so if a page can't be
+- **Only the first sheet of an Excel file was indexed.** All sheets are now
+- **"Select Folder" left out Excel and CSV files**, although they are supported.
+  It also names the files in the folder whose type can't be indexed
+- ZIP codes, account and part numbers in Excel and CSV files lost their leading
+  zeros (02139 became 2139)
+- CSV files from European Excel (semicolons, accented letters) and with a title
+  above the table were refused
+- Sideways and upside-down scans and photos were indexed as gibberish, and text
+  in the shadow of a phone photo was left out
+- Only the first page of a fax saved as TIFF was read
+- Word files: headers, footers, footnotes, text boxes, form fields, tables
+  within tables, pending insertions and pasted scans were left out
+- PDFs that open without a password and only restrict printing were refused as
+  password-protected
+- Saved web pages could not be indexed without internet, and the error spoke of
+  old Word files
+- Searching for a part number in a long list found the document but showed other
+  rows of it
+- A file without readable text counted as a plain success. The app now says that
+  it can be found by its name only
+- Errors name the user's file instead of a temporary one, and say in plain words
+  when a file is empty, damaged or password-protected. The "Encrypted PDFs"
+  button, which no longer appeared, is back
+
+### Changed
+- Scanned PDFs are read several times faster, one page at a time
+
 ## [2.17.7] - 2027-01-01
 
 ### Fixed

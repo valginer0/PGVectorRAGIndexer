@@ -101,6 +101,12 @@ def test_tab_separated_file_with_json(processor, tmp_path):
     assert "name: Ann, notes: [" in text_of(processor, tmp_path / "a.csv")
 
 
+def test_csv_with_several_lines_in_a_quoted_value(processor, tmp_path):
+    (tmp_path / "a.csv").write_text('name,notes\n' + 'Ann,"red;green\nblue;""dark"""\n' * 60)
+    text = text_of(processor, tmp_path / "a.csv")
+    assert text.count('name: Ann, notes: red;green\nblue;"dark"') == 60
+
+
 def test_csv_with_semicolons_and_decimal_commas(processor, tmp_path):
     (tmp_path / "a.csv").write_text("item;price;tax\n" + "Nail;1,5;2,5\n" * 60)
     assert "item: Nail, price: 1,5, tax: 2,5" in text_of(processor, tmp_path / "a.csv")

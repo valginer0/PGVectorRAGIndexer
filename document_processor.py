@@ -1012,20 +1012,17 @@ class SpreadsheetLoader(DocumentLoader):
         text = read_text_file(source_uri)
         csv.field_size_limit(2**31 - 1)
 
-        def score(separator: str) -> Tuple[int, int, int]:
-            # The separator that splits the most lines, header included,
-            # into the same number of columns. Lists inside one column, such as
-            # a,"red;green", don't split the header. If two split as many lines,
-            # the one that cuts through fewer quoted values wins, then more columns.
-            widths, cut = Counter(), 0
-            for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator):
-                if len(row) > 1:
-                    widths[len(row)] += 1
-                    cut += any(re.search(r'[,;\t|]"', cell) for cell in row)
-            if not widths:
-                return 0, 0, 0
-            lines, usual = max((count, width) for width, count in widths.items())
-            return lines, -cut, usual
+        # Separators inside quoted values don't count
+        unquoted = re.sub(
+            r'(^|[,;\t|])"[^"]*(?:""[^"]*)*"(?=[,;\t|\r\n]|\Z)', r"\1x", text, flags=re.M
+        )
+
+        def score(separator: str) -> Tuple[int, int]:
+            # The separator that splits the most lines into the same number of columns.
+            # A list inside one column, such as a,red;green, doesn't split the header.
+            widths = Counter(line.count(separator) + 1 for line in unquoted.splitlines())
+            del widths[1]
+            return max(((count, width) for width, count in widths.items()), default=(0, 0))
 
         separator = max(",;\t|", key=score)
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=separator))

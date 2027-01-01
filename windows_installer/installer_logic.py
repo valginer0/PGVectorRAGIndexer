@@ -1512,30 +1512,44 @@ class Installer:
         self._log("(This will only download new data if an update is available)", "info")
 
         try:
-            success = self._run_command_stream(f"{compose_base} pull")
-            if success:
-                self._log("Images pulled. Applying updates...", "info")
-                success = self._run_command_stream(f"{compose_base} up -d")
-
-            if success:
-                self._log("Images checked/updated successfully", "success")
-                return True
-            else:
+            pulled = self._run_command_stream(f"{compose_base} pull")
+            if not pulled:
                 # Check if we at least have local images as a fallback
                 app_ok, app_out = self._run_command(f"docker images -q {self.app_image}")
                 db_ok, db_out = self._run_command("docker images -q pgvector/pgvector:pg16-trixie")
-                
-                if app_ok and app_out.strip() and db_ok and db_out.strip():
-                    self._log("Pull failed (offline?), but local images found. Proceeding...", "warning")
-                    return True
-                
-                self._log("Error: Could not pull images and no local images found.", "error")
-                return False
+                if not (app_ok and app_out.strip() and db_ok and db_out.strip()):
+                    self._log("Error: Could not pull images and no local images found.", "error")
+                    return False
+                self._log("Pull failed (offline?), but local images found. Proceeding...", "warning")
+
+            self._log("Starting RagVault's server...", "info")
+            if self._start_containers(compose_base):
+                self._log("RagVault's server is running", "success")
+            else:
+                self._log("RagVault's server did not start. Open the app in a few minutes and "
+                          "answer Yes when it asks to start the containers.", "warning")
+            return True
         finally:
             try:
                 os.remove(env_file)
             except OSError:
                 pass
+
+    def _start_containers(self, compose_base: str, attempts: int = 10, delay: int = 15) -> bool:
+        """
+        Start the containers, trying again when it fails.
+
+        Just after the large image is unpacked, WSL can be too slow for Rancher
+        Desktop to translate the path of a shared folder. Docker then refuses it
+        ("invalid volume specification"). That passes after a while.
+        """
+        for attempt in range(1, attempts + 1):
+            if self._run_command_stream(f"{compose_base} up -d"):
+                return True
+            if attempt < attempts:
+                self._log(f"Not started yet. Trying again in {delay} seconds ({attempt} of {attempts - 1})...", "info")
+                time.sleep(delay)
+        return False
 
     # =========================================================================
     # Step 8: Finalize

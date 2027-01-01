@@ -1,5 +1,5 @@
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 from unittest.mock import patch
 
 from desktop_app.utils.docker_manager import DockerManager
@@ -148,3 +148,41 @@ def test_stop_containers_uses_compose_env_file(monkeypatch, tmp_path):
     assert success is True
     assert message == "Containers stopped successfully"
     mock_run.assert_called_once_with(["down"], timeout=60)
+
+
+def _start_with(manager, results):
+    statuses = [(False, False)] + [(True, True)] * 10
+    with patch.object(manager, "check_daemon_connection", return_value=(True, "")), \
+         patch.object(manager, "get_container_status", side_effect=statuses), \
+         patch.object(manager, "_run_compose_command", side_effect=results) as mock_run, \
+         patch("desktop_app.utils.docker_manager.time.sleep", return_value=None):
+        return manager.start_containers(), mock_run.call_count
+
+
+def test_start_containers_tries_again_when_a_folder_path_is_refused(tmp_path):
+    refused = CompletedProcess(["docker"], 1, stdout="", stderr="Error response from daemon: invalid volume specification: 'C:\\Users\\x'")
+    started = CompletedProcess(["docker"], 0, stdout="", stderr="")
+
+    (success, _), calls = _start_with(DockerManager(tmp_path), [refused, refused, started])
+
+    assert success is True
+    assert calls == 3
+
+
+def test_start_containers_reports_other_errors_at_once(tmp_path):
+    failed = CompletedProcess(["docker"], 1, stdout="", stderr="port is already allocated")
+
+    (success, message), calls = _start_with(DockerManager(tmp_path), [failed])
+
+    assert success is False
+    assert "port is already allocated" in message
+    assert calls == 1
+
+
+def test_slow_docker_is_explained(tmp_path):
+    manager = DockerManager(tmp_path)
+    with patch.object(manager, "_run_docker_command", side_effect=TimeoutExpired(["docker", "info"], 30)):
+        connected, message = manager.check_daemon_connection()
+
+    assert connected is False
+    assert "wait a minute" in message

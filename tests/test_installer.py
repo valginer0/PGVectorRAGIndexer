@@ -233,15 +233,37 @@ class TestInstallerLogic(unittest.TestCase):
             (True, "sha256:abc123\n"),  # app image exists
             (True, "sha256:def456\n"),  # db image exists
         ]
-        mock_stream.return_value = False
+        mock_stream.side_effect = [False, True]
 
         result = self.installer._step_pull_images()
 
         self.assertTrue(result)
         compose_base = f'docker compose --file "docker-compose.yml" --env-file "{mock_env_file.return_value}"'
-        mock_stream.assert_called_once_with(f"{compose_base} pull")
+        self.assertEqual(
+            [call.args[0] for call in mock_stream.call_args_list],
+            [f"{compose_base} pull", f"{compose_base} up -d"]
+        )
         mock_run.assert_any_call(f"docker images -q {self.installer.app_image}")
         mock_remove.assert_called_once_with(mock_env_file.return_value)
+
+    @patch('installer_logic.time.sleep')
+    def test_containers_are_started_again_after_a_failure(self, mock_sleep):
+        """Rancher Desktop can refuse a folder's path for a while on a new computer."""
+        with patch.object(self.installer, '_run_command_stream', side_effect=[False, False, True]) as stream:
+            self.assertTrue(self.installer._start_containers("docker compose"))
+        self.assertEqual(stream.call_count, 3)
+        self.assertEqual(mock_sleep.call_count, 2)
+
+    @patch('installer_logic.time.sleep')
+    def test_server_that_never_starts_is_reported(self, mock_sleep):
+        """The installation ends, but says that the server is not running."""
+        messages = []
+        self.installer._log = lambda message, level="info": messages.append((level, message))
+        with patch.object(self.installer, '_run_command_stream', side_effect=lambda cmd: cmd.endswith("pull")), \
+             patch.object(self.installer, '_write_compose_env_file', return_value='missing.env'), \
+             patch('installer_logic.os.chdir'):
+            self.assertTrue(self.installer._step_pull_images())
+        self.assertTrue(any(level == "warning" and "did not start" in text for level, text in messages))
 
     # =======================================================================
     # Docker Detection Improvement Tests

@@ -24,6 +24,8 @@ class DockerManager:
         from desktop_app import __version__
         return f"{DockerManager._IMAGE_REPO}:{__version__}"
     
+    START_ATTEMPTS = 6
+
     def __init__(self, project_path: Path):
         """
         Initialize Docker manager.
@@ -257,7 +259,7 @@ class DockerManager:
                 ["docker", "info"],
                 capture_output=True,
                 text=True,
-                timeout=5
+                timeout=30  # It can be slow just after an installation
             )
             
             if result.returncode == 0:
@@ -278,9 +280,8 @@ class DockerManager:
             
         except FileNotFoundError:
             return False, "Docker executable not found. Please install Docker Desktop or Rancher Desktop."
-        except Exception as e:
-            return False, f"Error checking Docker daemon: {str(e)}"
-
+        except subprocess.TimeoutExpired:
+            return False, "The container runtime is busy and did not answer.\n\nPlease wait a minute and try again."
         except Exception as e:
             return False, f"Error checking Docker daemon: {str(e)}"
 
@@ -466,7 +467,16 @@ class DockerManager:
             if force_pull:
                 cmd.append("--force-recreate")
             
-            result = self._run_compose_command(cmd, timeout=120)
+            # Just after an installation, WSL can be too slow for Rancher Desktop
+            # to translate a shared folder's path, and Docker refuses it
+            # ("invalid volume specification"). That passes after a while.
+            for attempt in range(self.START_ATTEMPTS):
+                result = self._run_compose_command(cmd, timeout=120)
+                if result.returncode == 0 or "invalid volume specification" not in (result.stderr or ""):
+                    break
+                logger.warning(f"Start attempt {attempt + 1} failed: {result.stderr}")
+                if attempt < self.START_ATTEMPTS - 1:
+                    time.sleep(15)
             
             if result.returncode == 0:
                 # Wait for containers to be healthy (with retries)

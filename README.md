@@ -1,4 +1,4 @@
-# PGVectorRAGIndexer v2.17.7
+# PGVectorRAGIndexer v2.17.8
 ![MCP Compatible](https://img.shields.io/badge/MCP-compatible-blue)
 
 **RagVault** — Self-hosted, privacy-first document search for individuals and organizations. Index PDFs, Word and Excel documents, presentations, text files, web content, and scanned documents. Find information using keywords or natural-language semantic search. Your documents stay on your own infrastructure.
@@ -111,9 +111,9 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ---
 
-## 🋹 What's New in v2.17.7
+## 🋹 What's New in v2.17.8
 
-### 🆕 Latest Fixes (v2.17.7)
+### 🆕 Latest Fixes (v2.17.8)
 
 - **✅ Reads Scans It Used to Skip**: Scanned pages are read even when the same PDF also has typed text, such as a cover letter. Sideways scans, every page of a TIFF fax and text in the shadow of a phone photo are read too.
 - **✅ Reads Whole Excel and Word Files**: All sheets of an Excel file are indexed, ZIP codes and part numbers keep their leading zeros, and **Select Folder** no longer leaves out Excel and CSV files. In Word files, headers, footers, footnotes, text boxes and pasted scans are read.
@@ -1068,7 +1068,7 @@ All development is maintained exclusively by PIVARO LLC to ensure code quality a
 
 
 
-**Version**: 2.17.7  
+**Version**: 2.17.8  
 **Last Updated**: 2027-01-01  
 **Status**: Production Ready ✅
 

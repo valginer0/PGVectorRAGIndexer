@@ -1,4 +1,4 @@
-# Quick Start Guide - PGVectorRAGIndexer v2.17.7
+# Quick Start Guide - PGVectorRAGIndexer v2.17.8
 
 Get up and running in 5 minutes!
 > 🔒 **Network safety tip**
@@ -6,7 +6,7 @@ Get up and running in 5 minutes!
 > This helps prevent other users on the same network from accessing local services.
 > For home or private networks, this is not a concern.
 
-## 🆕 What's New in v2.17.7
+## 🆕 What's New in v2.17.8
 
 - **Reads Scans It Used to Skip**: Scanned pages are read even when the same PDF also has typed text, such as a cover letter. Sideways scans, every page of a TIFF fax and text in the shadow of a phone photo are read too.
 - **Reads Whole Excel and Word Files**: All sheets of an Excel file are indexed, ZIP codes and part numbers keep their leading zeros, and **Select Folder** no longer leaves out Excel and CSV files. In Word files, headers, footers, footnotes, text boxes and pasted scans are read.

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.17.8] - 2027-01-01
+
 ### Fixed
 Found by indexing the kind of files a small office has: scans, phone photos and
 exports from other programs. Files already indexed keep their old text until

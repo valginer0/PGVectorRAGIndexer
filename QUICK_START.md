@@ -1,4 +1,4 @@
-# Quick Start Guide - PGVectorRAGIndexer v2.17.6
+# Quick Start Guide - PGVectorRAGIndexer v2.17.7
 
 Get up and running in 5 minutes!
 > 🔒 **Network safety tip**
@@ -6,7 +6,7 @@ Get up and running in 5 minutes!
 > This helps prevent other users on the same network from accessing local services.
 > For home or private networks, this is not a concern.
 
-## 🆕 What's New in v2.17.6
+## 🆕 What's New in v2.17.7
 
 - **Installs on a New Windows PC**: Setup no longer stops with a wrong "virtualization is disabled" message, and no longer asks for the same restart again and again.
 - **Installs on a New Mac**: The installer asks for your password where you can see it, and downloads a newer Python when the Mac has only Apple's version 3.9. Start it from Terminal; the guide shows the line to type.

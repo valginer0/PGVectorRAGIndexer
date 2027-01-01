@@ -1,3 +1,3 @@
 """PGVectorRAGIndexer Desktop Application"""
 
-__version__ = "2.17.6"
+__version__ = "2.17.7"

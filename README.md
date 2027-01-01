@@ -1,4 +1,4 @@
-# PGVectorRAGIndexer v2.17.6
+# PGVectorRAGIndexer v2.17.7
 ![MCP Compatible](https://img.shields.io/badge/MCP-compatible-blue)
 
 **RagVault** — Self-hosted, privacy-first document search for individuals and organizations. Index PDFs, Word and Excel documents, presentations, text files, web content, and scanned documents. Find information using keywords or natural-language semantic search. Your documents stay on your own infrastructure.
@@ -111,9 +111,9 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ---
 
-## 🋹 What's New in v2.17.6
+## 🋹 What's New in v2.17.7
 
-### 🆕 Latest Fixes (v2.17.6)
+### 🆕 Latest Fixes (v2.17.7)
 
 - **✅ Installs on a New Windows PC**: Setup no longer stops with a wrong "virtualization is disabled" message, and no longer asks for the same restart again and again.
 - **✅ Installs on a New Mac**: The installer asks for your password where you can see it, and downloads a newer Python when the Mac has only Apple's version 3.9. Start it from Terminal; the guide shows the line to type.
@@ -1060,8 +1060,8 @@ All development is maintained exclusively by PIVARO LLC to ensure code quality a
 
 
 
-**Version**: 2.17.6  
-**Last Updated**: 2026-12-31  
+**Version**: 2.17.7  
+**Last Updated**: 2027-01-01  
 **Status**: Production Ready ✅
 
 

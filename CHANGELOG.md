@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.17.7] - 2027-01-01
+
 ### Fixed
 - **RagVault could not be installed on many new Windows PCs.** The installer
   stopped with "Hardware virtualization is disabled in BIOS" although it was on,

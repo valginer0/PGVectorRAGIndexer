@@ -16,8 +16,10 @@ import subprocess
 import tempfile
 import time
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple, Union
 import mimetypes
@@ -1084,22 +1086,59 @@ class SpreadsheetLoader(DocumentLoader):
         """Read a CSV file with any common separator and uneven rows."""
         text = read_text_file(source_uri)
         csv.field_size_limit(2**31 - 1)
+        scores, ends = {}, {}
+        for separator in ",;\t|":
+            # The most rows with the same number of columns among the first 50 that it splits
+            widths = Counter()
+            reader = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+            for row in islice((row for row in reader if len(row) > 1), 50):
+                widths[len(row)] += 1
+            scores[separator] = max(((count, width) for width, count in widths.items()), default=(0, 0))
+            ends[separator] = reader.line_num
 
-        def score(separator: str) -> Tuple[int, int]:
-            # The separator that splits the most lines into the same number of columns
-            widths = []
-            for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator):
-                if len(row) > 1:
-                    widths.append(len(row))
-                if len(widths) >= 50:
-                    break
-            if not widths:
-                return 0, 0
-            usual = max(set(widths), key=lambda width: (widths.count(width), width))
-            return widths.count(usual), usual
+        def reading(separator: str, lines: List[str]) -> Tuple[Dict[int, int], set, Dict[int, str]]:
+            """The lines that it splits with their number of columns, those that it leaves
+            whole, and the quoted values in the former."""
+            s = re.escape(separator)
+            field = re.compile(
+                rf'(?:{s}|^)(?:"([^"]*(?:""[^"]*)*)"(?=[ \t]*(?:{s}|[\r\n]|$)))?[^{s}\r\n]*'
+            )
+            split, whole, quoted, start = {}, set(), {}, 0
+            reader = csv.reader(lines, delimiter=separator)
+            for row in reader:
+                record = "".join(lines[start:reader.line_num])
+                numbers = range(start, reader.line_num)
+                start = reader.line_num
+                if len(row) == 1:
+                    whole.update(numbers)
+                else:
+                    split.update(dict.fromkeys(numbers, len(row)))
+                    if '"' in record:
+                        quoted.update(dict.fromkeys(numbers, "".join(field.findall(record))))
+            return split, whole, quoted
 
-        separator = max(",;\t|", key=score)
-        return list(csv.reader(io.StringIO(text, newline=""), delimiter=separator))
+        best = max(scores, key=scores.get)
+        # A list or decimal commas in every row look like columns too. But a semicolon doesn't
+        # split the column names "name,notes", and a comma keeps the value "red;green" together.
+        # Many more columns are rather a real table below a title with the other separator.
+        compared = set()
+        for other in 2 * sorted(scores, key=scores.get, reverse=True):
+            if scores[other][0] == scores[best][0] == 50 and other != best and (best, other) not in compared:
+                compared.add((best, other))
+                lines = list(islice(io.StringIO(text, newline=""), max(ends[other], ends[best])))
+                split, whole, quoted = reading(best, lines)
+                other_split, other_whole, other_quoted = reading(other, lines)
+                few_more = scores[best][1] <= scores[other][1] + 1
+                usual = [line for line, width in split.items() if width == scores[best][1]]
+                # Values that had to be quoted show that the chosen separator is right
+                needed = re.search(rf'[{re.escape(best + other)}"\r\n]', "".join(quoted.values()))
+                if (
+                    (few_more and whole & other_split.keys()
+                     or all(best in other_quoted.get(line, "") for line in usual))
+                    and not (needed or split.keys() & other_whole)
+                ):
+                    best = other
+        return list(csv.reader(io.StringIO(text, newline=""), delimiter=best))
 
     @staticmethod
     def _rows_to_documents(rows: List[List[Any]], label: str, source_uri: str) -> List[Document]:

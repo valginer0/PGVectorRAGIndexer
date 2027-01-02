@@ -86,6 +86,111 @@ def test_csv_saved_by_european_excel(processor, tmp_path):
     assert "Kunde: Müller, Zip: 02139, Betrag: 1,50" in text_of(processor, tmp_path / "a.csv")
 
 
+@pytest.mark.parametrize("notes", ['"red;green;blue"', "red;green;blue", '"red;green"'])
+def test_csv_with_lists_inside_a_column(processor, tmp_path, notes):
+    (tmp_path / "a.csv").write_text("name,notes\n" + f"Ann,{notes}\n" * 60)
+    expected = "name: Ann, notes: " + notes.strip('"')
+    assert text_of(processor, tmp_path / "a.csv").count(expected) == 60
+
+
+def test_csv_without_a_header_and_with_quoted_lists(processor, tmp_path):
+    (tmp_path / "a.csv").write_text('Ann,"red;green;blue"\n' * 60)
+    assert "Ann: Ann, red;green;blue: red;green;blue" in text_of(processor, tmp_path / "a.csv")
+
+
+def test_tab_separated_file_with_json(processor, tmp_path):
+    (tmp_path / "a.csv").write_text('name\tnotes\n' + 'Ann\t["red","green"]\n' * 2)
+    assert "name: Ann, notes: [" in text_of(processor, tmp_path / "a.csv")
+
+
+def test_csv_with_several_lines_in_a_quoted_value(processor, tmp_path):
+    data = 'name,notes\n' + 'Ann,"red;green\nblue;""dark"""\n' * 60
+    (tmp_path / "a.csv").write_bytes(data.encode())
+    text = text_of(processor, tmp_path / "a.csv")
+    assert text.count('name: Ann, notes: red;green\nblue;"dark"') == 60
+
+
+def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
+    data = "name,notes\n" + "Ann,red\u2028green;blue\u2028black;white\n" * 2
+    (tmp_path / "a.csv").write_bytes(data.encode())
+    assert text_of(processor, tmp_path / "a.csv").count("name: Ann, notes: red") == 2
+
+
+@pytest.mark.parametrize("table, expected", [
+    ("name,notes\n" + "Ann,red;green\n" * 60, "name: Ann, notes: red;green"),
+    ("item;price;tax\n" + "Nail;1,5;2,5\n" * 60, "item: Nail, price: 1,5, tax: 2,5"),
+    # Values, titles, names and notes with the other separator
+    ("name,notes,extra\n" + "Ann,red;green,x\n" * 2 + "Cat,red;green;blue\nDog,red;green;blue;yellow\n",
+     "name: Dog, notes: red;green;blue;yellow"),
+    ("name,notes\nAnn;Smith\n" + "Bob,red;green\n" * 3, "name: Bob, notes: red;green"),
+    ("Acme, Berlin\nReport, 2026\nitem;price;tax\n" + "Nail;1,5;2\n" * 30 + "Bolt;2,5;3,5\n" * 30,
+     "item: Nail, price: 1,5, tax: 2"),
+    ("Acme, Berlin\nReport, 2026\nitem;code;price\n" + "Nail;02139;1,5\n" * 60,
+     "item: Nail, code: 02139, price: 1,5"),
+    ("See Bob, Ann\nAsk Joe, Jim, or Al\nby mail, please\n" * 25 + "Name;Amount\n" + "Ann;123\n" * 60,
+     "Name: Ann, Amount: 123"),
+    ("Acme, Berlin, Germany\nReport, 2026\nitem;code;price\n" + "Nail;02139;1,5\n" * 60,
+     "item: Nail, code: 02139, price: 1,5"),
+    ("item;price;tax\n" + "Nail;5;2\n" * 20 + "Sum, net, in EUR\n", "item: Nail, price: 5, tax: 2"),
+    ("Acme, Berlin\nReport, 2026\nitem;price, net;tax\n" + "Nail;1,5;2,5\n" * 10,
+     "item: Nail, price, net: 1,5, tax: 2,5"),
+    ("item;price;tax\n" + "Nail;1,5;2,5\n" * 50 + "Note: in EUR, net\n" + "Bolt;2,5;3,5\n" * 50,
+     "item: Bolt, price: 2,5, tax: 3,5"),
+    ("See Bob, Ann\nAsk Joe, Jim, or Al\nby mail, please\nName;Amount\nAnn;123\nJoe;5\n",
+     "Name: Ann, Amount: 123"),
+    ("item;price;tax\n" + "Nail;1,5;2,5\n" * 60 + "Bolt;2,5;3,5;note\n" * 2, "item: Nail, price: 1,5, tax: 2,5"),
+    ("item;price;note\n" + "Nail;1,50;ok\n" * 59 + "Bolt;2,50;ok;extra\n" * 2,
+     "item: Nail, price: 1,50, note: ok"),
+    ('name,notes\nAnn,ok\nBob,ok\n"Cat;Smith;Jones"\n' + "Dog,red;green;blue\n" * 4,
+     "name: Dog, notes: red;green;blue"),
+    ('"Report, 2026"\nitem;price,net;tax\n' + "Nail;1,5;2\n" * 60, "item: Nail, price,net: 1,5, tax: 2"),
+    ("Report, 2026\nitem;price,net;tax\n" + 'Nail;"1,5 ""EUR""";2\n' * 60,
+     'item: Nail, price,net: 1,5 "EUR", tax: 2'),
+    ('"Report; Q1"\nitem;price, net;tax\n' + "Nail;1,50;2\n" * 60, "item: Nail, price, net: 1,50, tax: 2"),
+    ('"Report, 2026"\nname,notes\n' + 'Ann,"red;green;blue"\n' * 60, "name: Ann, notes: red;green;blue"),
+    ("Report, 2026\nitem;size, mm;note\n" + 'Nail;10;"red, green" \n' * 60,
+     "item: Nail, size, mm: 10, note: red, green"),
+    ("Report, 2026\nitem;size, mm;note\n" + 'Nail;10;"red\nblue, green"\n' * 60,
+     "item: Nail, size, mm: 10, note: red\nblue, green"),
+    ("name,notes\n" + 'Ann,"a|b|c|d;e;f"\n' * 60, "name: Ann, notes: a|b|c|d;e;f"),
+    ("Report, 2026\nitem;size, mm;note;price\n" + "Nail;10;ok;1,50\n" * 60,
+     "item: Nail, size, mm: 10, note: ok, price: 1,50"),
+    ("Report, 2026\nitem;price,net;tax\n" + 'Nail;"1,5 ";2\n' * 60, "item: Nail, price,net: 1,5, tax: 2"),
+    ("a,b,c,d,e,f,g,h;i,j;k,l\n" + '1,2,3,4,5,6,7,x;a,b;y,"a,b"\n' * 60, "a: 1, b: 2, c: 3"),
+    ("id\ta\tb\tc\tname\tprice, eur\n" + '1\tx\tx\tx\ta,"b\t5"\n' + "2\tx\tx\tx\tok\t1,5\n" * 59,
+     "id: 2, a: x, b: x, c: x, name: ok, price, eur: 1,5"),
+    ("item;code;price, net;currency\n" + '"Bolt; M8";02139;1,50;EUR\n' * 60,
+     "item: Bolt; M8, code: 02139, price, net: 1,50, currency: EUR"),
+    ("name,tags;more,team,city\n" + '"Smith, John",red;green,sales,Boston\n' * 60,
+     "name: Smith, John, tags;more: red;green, team: sales, city: Boston"),
+    ("id\ta\tb\tc\tname\tprice, eur\n" + '1\tx\tx\tx\ta,"b\t5"\n' * 60, "id: 1, a: x, b: x, c: x, name: a"),
+    ("Report, 2026\ncode;price, net;tax\n" + ';"1,50";2\n' * 60, "price, net: 1,50, tax: 2"),
+    ("Report, 2026\nitem;price, net;note\n" + '"Bolt; M8";1,50;ok\n' * 60,
+     "item: Bolt; M8, price, net: 1,50, note: ok"),
+    ("Report; 2026\nname,tags;more\n" + '"Smith, John",red;green\n' * 60,
+     "name: Smith, John, tags;more: red;green"),
+    # Quotation marks that don't enclose a value
+    ("id\tcol1\tcol2\n1\ta,\"b\t1,5\n2\tok\t2,5\n3\tok\t3,5\n4\tok\tc\",d\n5\ta,b\t5,5\n",
+     "id: 2, col1: ok, col2: 2,5"),
+    ("name,notes\n" + 'Ann;Smith,"5"" pipe"\n' * 3, 'name: Ann;Smith, notes: 5" pipe'),
+    ("name,notes\n" + 'Ann;5" pipe,"6"";ok"\n' * 3, 'name: Ann;5" pipe, notes: 6";ok'),
+    ("size;text\n" + '5", galvanized;a,b\n' * 3, 'size: 5", galvanized, text: a,b'),
+    ("size;text\n" + '5" pipe;a, b\n' * 60, 'size: 5" pipe, text: a, b'),
+    # A space after the closing quotation mark
+    ("name,notes\n" + 'Ann,"red;green;blue" \n' * 2 + 'Bob,"red;green;blue,tag" \n' * 2,
+     "name: Bob, notes: red;green;blue,tag"),
+    ("id;text\n" + "1;yes, no\n" * 40 + "2;a, b, c\n" * 40, "id: 2, text: a, b, c"),
+])
+def test_csv_separator(processor, tmp_path, table, expected):
+    (tmp_path / "a.csv").write_bytes(table.encode())
+    assert expected in text_of(processor, tmp_path / "a.csv")
+
+
+def test_csv_with_long_notes_above_the_table(processor, tmp_path):
+    (tmp_path / "a.csv").write_text("Report\n" * 2000 + "Name;Amount\nAnn;123\n")
+    assert "Name: Ann, Amount: 123" in text_of(processor, tmp_path / "a.csv")
+
+
 def test_csv_row_longer_than_its_column_names(processor, tmp_path):
     (tmp_path / "a.csv").write_text('Name,City\n"Renn, Tobias",Dayton,extra\n')
 

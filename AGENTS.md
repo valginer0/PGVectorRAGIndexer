@@ -17,7 +17,8 @@ mandatory.
 ## Changing how documents are read
 
 - One change of behaviour per pull request, applied only to the files that
-  need it. Put it behind a check of the actual defect (shadow, grain, angle).
+  need it. Put it behind a check of the actual defect (shadow, grain, angle),
+  or read the file without it as well and keep the better result.
 - Add the new kind of picture to `tests/test_ocr_benchmark.py`, and never lower
   a number there just to get green. Other files go to
   `tests/test_messy_documents.py`.

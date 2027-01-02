@@ -120,6 +120,12 @@ def test_csv_with_missing_last_values(processor, tmp_path):
     assert "name: Dog, notes: red;green;blue;yellow" in text_of(processor, tmp_path / "a.csv")
 
 
+def test_csv_with_commas_in_the_title_and_the_values(processor, tmp_path):
+    rows = "Nail;1,5;2\n" * 30 + "Bolt;2,5;3,5\n" * 30
+    (tmp_path / "a.csv").write_text("Acme, Berlin\nReport, 2026\nitem;price;tax\n" + rows)
+    assert "item: Nail, price: 1,5, tax: 2" in text_of(processor, tmp_path / "a.csv")
+
+
 def test_csv_with_semicolons_and_decimal_commas(processor, tmp_path):
     (tmp_path / "a.csv").write_text("item;price;tax\n" + "Nail;1,5;2,5\n" * 60 + "Bolt;2,5;3,5;note\n" * 2)
     assert "item: Nail, price: 1,5, tax: 2,5" in text_of(processor, tmp_path / "a.csv")

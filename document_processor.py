@@ -18,6 +18,7 @@ import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import groupby
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple, Union
 import mimetypes
@@ -1017,15 +1018,18 @@ class SpreadsheetLoader(DocumentLoader):
             r'(^|[,;\t|])"[^"]*(?:""[^"]*)*"(?=[,;\t|\r\n]|\Z)', r"\1x", text, flags=re.M
         )
 
-        lines = re.split(r"[\r\n]+", unquoted)  # splitlines() also cuts at other characters
+        # Not splitlines(), which also cuts at other characters
+        lines = [line for line in re.split(r"[\r\n]+", unquoted) if line.strip()]
 
         def score(separator: str) -> Tuple[int, int, int]:
             # The real separator is in every line of the table. One inside the values,
             # as in a,red;green or 1,5;2,5, is missing at least in the column names.
             # If that doesn't decide it: the most lines with the same number of columns.
+            found = [separator in line for line in lines]
+            longest = max((len(list(run)) for split, run in groupby(found) if split), default=0)
             widths = Counter(line.count(separator) + 1 for line in lines if separator in line)
             usual = max(((count, width) for width, count in widths.items()), default=(0, 0))
-            return (sum(widths.values()), *usual)
+            return (longest, *usual)
 
         separator = max(",;\t|", key=score)
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=separator))

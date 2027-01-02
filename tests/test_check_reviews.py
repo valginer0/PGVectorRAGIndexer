@@ -202,7 +202,7 @@ def test_lock_stays_closed(github, sent, change, problem):
     github["comments"] = [{"user": {"login": check_reviews.GEMINI}, "body": check_reviews.PASSED.format(HEAD)}]
     github.update(change)
     check_reviews.lock(HEAD)
-    assert sent["state"] == "failure" and problem in sent["description"]
+    assert sent["state"] == "pending" and problem in sent["description"]
 
 
 def test_lock_lets_documents_through(github, sent):
@@ -225,10 +225,10 @@ def test_lock_leaves_other_pull_requests_alone(github, sent, change):
     assert not sent
 
 
-@pytest.mark.parametrize("state, branch", [("success", "main"), ("failure", "main"), ("success", "draft")])
+@pytest.mark.parametrize("state, branch", [("success", "main"), ("pending", "main"), ("success", "draft")])
 def test_push_waits_for_the_lock(monkeypatch, state, branch):
     commands = []
-    statuses = [{"context": check_reviews.STATUS, "state": "pending", "description": "from before"}]
+    statuses = [{"context": check_reviews.STATUS, "state": "success", "description": "from before"}]
 
     def run(*command):
         commands.append(command[-1])

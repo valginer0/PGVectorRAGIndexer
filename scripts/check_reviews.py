@@ -218,7 +218,8 @@ def lock(target):
                 problem = "Gemini has not said yet that nothing is left to fix"
             if not problem:
                 break
-    send(f"{REPO}/statuses/{head}", context=STATUS, state="failure" if problem else "success",
+    # "pending" closes the lock just like "failure", without reporting a fault
+    send(f"{REPO}/statuses/{head}", context=STATUS, state="pending" if problem else "success",
          description=problem or "Reviewed by OpenAI and Gemini, or no code in it")
     print(head, problem or "passed")
 

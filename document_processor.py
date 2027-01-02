@@ -1042,7 +1042,7 @@ class SpreadsheetLoader(DocumentLoader):
             widths = Counter(
                 len(row) for row in rows[:50]
                 if len(row) > 1 and not any(
-                    cell.count('"') % 2 and re.search(r'[,;\t|]"|"[,;\t|]', cell) for cell in row
+                    cell.count('"') % 2 and re.search(r'[,;\t|] *"', cell) for cell in row
                 )
             )
             return max(((count, width) for width, count in widths.items()), default=(0, 0))

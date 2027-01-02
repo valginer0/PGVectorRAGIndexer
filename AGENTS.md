@@ -14,6 +14,12 @@ side-effect, and the final website/asset verification
 (`scripts/verify_release.sh`). The two STOP points in that file are
 mandatory.
 
+## Getting changes into main
+
+GitHub refuses a plain `git push` to main. Code needs a pull request reviewed by
+OpenAI and Gemini, then `python3 scripts/check_reviews.py --passed <number>`.
+Commits with documents only: `python3 scripts/check_reviews.py --push`.
+
 ## Changing how documents are read
 
 - One change of behaviour per pull request, applied only to the files that

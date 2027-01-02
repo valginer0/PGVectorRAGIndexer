@@ -89,9 +89,16 @@ review of its LAST commit by OpenAI (`@codex review` on it) and by Gemini
 (`scripts/check_reviews.py --copy review <numbers>` inside a draft pull request
 in valginer0/PivaroFoundry, then the comment that it prints). Do OpenAI first:
 Gemini also checks that OpenAI's findings were dealt with, and has to write that
-nothing is left to fix. Run the check
+nothing is left to fix. After Gemini's answer
+run `scripts/check_reviews.py --passed <number>` for each pull request. Run the check
 yourself BEFORE asking the user to approve a release, and never ask with a
 review missing. Answer or fix every finding first. Never remove the check.
+
+**main is locked.** GitHub takes a commit into main only with the status
+"Outside reviews", which `.github/workflows/outside-reviews.yml` sets with the
+files of main. Code gets it through a reviewed pull request. Documents and the
+version commit go to main with `python3 scripts/check_reviews.py --push`, not
+with `git push`. Never switch the lock off without the user's yes.
 
 **The script now gates the tag on CI.** It pushes the release commit, waits
 for every workflow on that commit to finish, and pushes the tag ONLY if they

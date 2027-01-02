@@ -1,0 +1,39 @@
+name: Outside reviews
+
+# The lock on main. A rule of the repository lets a commit into main only when this
+# has set the status "Outside reviews" on it: see scripts/check_reviews.py.
+#
+# All three triggers run the files of main, never those of the pull request, so a
+# change can't switch off its own check. Nothing from the pull request is run.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: A commit to push to main directly (documents, or a new version number)
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  statuses: write
+
+jobs:
+  check:
+    if: github.event_name != 'issue_comment' || github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.commit || github.event.pull_request.number || github.event.issue.number }}
+        run: python3 scripts/check_reviews.py --lock "$TARGET"

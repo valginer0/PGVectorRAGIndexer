@@ -258,7 +258,8 @@ echo -e "${GREEN}✓ Created tag v$NEW_VERSION${NC}"
 # Push the release commit first, WITHOUT the tag. The tag is what publishes a
 # release (it triggers the installer build and becomes the version users get),
 # so it must not go out until CI has judged this exact commit.
-git push origin main
+# GitHub's lock on main has to let the commit through first.
+python3 scripts/check_reviews.py --push
 
 # ── CI gate ─────────────────────────────────────────────────────────────────
 # v2.17.0 shipped a default install that returned 401 against its own machine.
@@ -281,10 +282,10 @@ else
 
     # Give the workflows time to be registered before concluding anything.
     for _ in $(seq 1 24); do
-        [ -n "$(gh run list --commit "$RELEASE_SHA" --limit 25 --json databaseId -q '.[].databaseId' 2>/dev/null)" ] && break
+        [ -n "$(gh run list --commit "$RELEASE_SHA" --event push --branch main --limit 25 --json databaseId -q '.[].databaseId' 2>/dev/null)" ] && break
         sleep 5
     done
-    if [ -z "$(gh run list --commit "$RELEASE_SHA" --limit 25 --json databaseId -q '.[].databaseId' 2>/dev/null)" ]; then
+    if [ -z "$(gh run list --commit "$RELEASE_SHA" --event push --branch main --limit 25 --json databaseId -q '.[].databaseId' 2>/dev/null)" ]; then
         echo -e "${RED}✗ No workflow runs appeared for this commit after 2 minutes.${NC}"
         echo -e "${YELLOW}  The local tag v$NEW_VERSION exists but was NOT pushed.${NC}"
         exit 1
@@ -292,7 +293,7 @@ else
 
     # Poll until every run on this commit has finished (40 min ceiling).
     GATE_DEADLINE=$(( $(date +%s) + 2400 ))
-    while [ -n "$(gh run list --commit "$RELEASE_SHA" --limit 25 --json status -q '.[]|select(.status!="completed")' 2>/dev/null)" ]; do
+    while [ -n "$(gh run list --commit "$RELEASE_SHA" --event push --branch main --limit 25 --json status -q '.[]|select(.status!="completed")' 2>/dev/null)" ]; do
         if [ "$(date +%s)" -gt "$GATE_DEADLINE" ]; then
             echo -e "${RED}✗ CI did not finish within 40 minutes.${NC}"
             echo -e "${YELLOW}  The local tag v$NEW_VERSION exists but was NOT pushed.${NC}"
@@ -301,7 +302,7 @@ else
         sleep 20
     done
 
-    FAILED=$(gh run list --commit "$RELEASE_SHA" --limit 25 \
+    FAILED=$(gh run list --commit "$RELEASE_SHA" --event push --branch main --limit 25 \
         --json conclusion,name -q '.[]|select(.conclusion!="success")|.name' 2>/dev/null | sort -u)
     if [ -n "$FAILED" ]; then
         echo -e "${RED}✗ CI is not green on the release commit. Tag NOT pushed.${NC}"

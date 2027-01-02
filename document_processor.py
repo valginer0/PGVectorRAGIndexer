@@ -1026,7 +1026,7 @@ class SpreadsheetLoader(DocumentLoader):
             """The lines that it splits, those that it leaves whole, and the number of split
             rows with the other separator inside a quoted value."""
             s = re.escape(separator)
-            field = re.compile(rf'(?:^|{s})(?:"([^"]*(?:""[^"]*)*)"?)?[^{s}\r\n]*')
+            field = re.compile(rf'(?:^|{s})(?:"([^"]*(?:""[^"]*)*)"(?= *(?:{s}|[\r\n]|$)))?[^{s}\r\n]*')
             split, whole, quoted, start = set(), set(), 0, 0
             reader = csv.reader(lines, delimiter=separator)
             for row in reader:

@@ -192,6 +192,8 @@ def test_windows_text_keeps_its_punctuation(processor, tmp_path):
      "Name: Ann, City: Ohio, Pay: 5"),
     ("Company,Acme,2026\nReport,Payroll,Final\nName,City,Pay,Tax,Hours,Dept,Role,ID\n"
      "Ann,Ohio,5,1,40,IT,Lead,7\n" + "Bob,Iowa,7,,,,,\n" * 5, "Name: Ann, City: Ohio, Pay: 5"),
+    ("Company,Acme,2026\n" * 5 + "Name,City,Pay,Tax,Hours,Dept,Role,ID\n" + "Ann,Ohio,5,1,40,IT,Lead,7\n" * 3,
+     "Name: Ann, City: Ohio, Pay: 5"),
     # A column without a name
     ("Name,City,\nAnn,,5\nBob,,7\n", "Name: Ann, Column 3: 5"),
     # Most cells empty

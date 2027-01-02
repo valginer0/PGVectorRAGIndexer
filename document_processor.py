@@ -1043,11 +1043,15 @@ class SpreadsheetLoader(DocumentLoader):
                 if len(cells) >= enough or (cells and enough == 2 and not rows[i][0])
             )
 
-        header_index = first_names(max(map(len, filled)))
+        columns = max(map(len, filled))
+        header_index = first_names(columns)
         # If the table has already begun above that one, it is only a row with a remark
-        # far to the right. Fewer than five rows above it can also be titles.
+        # far to the right. Fewer than five rows above it can also be titles, and so
+        # can more, if the wide rows aren't the exception.
         alike = Counter(tuple(cells) for cells in filled if len(cells) > 2).most_common(1)
-        if alike and filled[:header_index].count(list(alike[0][0])) >= 5:
+        wide = sum(len(cells) > columns // 2 for cells in filled)
+        if (alike and alike[0][1] > 2 * wide
+                and filled[:header_index].count(list(alike[0][0])) >= 5):
             header_index = first_names(len(alike[0][0]))
         header = rows[header_index]
 

@@ -1022,34 +1022,34 @@ class SpreadsheetLoader(DocumentLoader):
             scores[separator] = max(((count, width) for width, count in widths.items()), default=(0, 0))
             ends[separator] = reader.line_num
 
-        def reading(separator: str, lines: List[str]) -> Tuple[set, set, str]:
-            """The lines that it splits, those that it leaves whole, and all quoted values."""
-            split, whole, quoted = set(), set(), ""
+        def reading(separator: str, other: str, lines: List[str]) -> Tuple[set, set, int]:
+            """The lines that it splits, those that it leaves whole, and the number of split
+            rows with the other separator inside a quoted value."""
+            s = re.escape(separator)
+            field = re.compile(rf'(?:^|{s})(?:"([^"]*(?:""[^"]*)*)"?)?[^{s}\r\n]*')
+            split, whole, quoted, start = set(), set(), 0, 0
             reader = csv.reader(lines, delimiter=separator)
-            start = 0
             for row in reader:
                 (split if len(row) > 1 else whole).update(range(start, reader.line_num))
-                raw = "".join(lines[start:reader.line_num])
+                record = "".join(lines[start:reader.line_num])
                 start = reader.line_num
-                if len(row) > 1 and '"' in raw:
-                    quoted += "".join(
-                        cell for cell in row if '"' + cell.rstrip(" ").replace('"', '""') + '"' in raw
-                    )
+                if len(row) > 1 and '"' in record:
+                    quoted += any(other in value for value in field.findall(record))
             return split, whole, quoted
 
         best = max(scores, key=scores.get)
         # A list or decimal commas in every row look like columns too. But a semicolon doesn't
         # split the column names "name,notes", and a comma keeps the value "red;green" together.
         # Many more columns are rather a real table below a title with the other separator.
-        for other in sorted(scores, key=scores.get, reverse=True):
+        for other in 2 * sorted(scores, key=scores.get, reverse=True):
             if other != best and scores[other][0] == scores[best][0] == 50:
                 lines = list(islice(io.StringIO(text, newline=""), max(ends[other], ends[best])))
-                split, whole, quoted = reading(best, lines)
-                other_split, other_whole, other_quoted = reading(other, lines)
+                split, whole, quoted = reading(best, other, lines)
+                other_split, other_whole, other_quoted = reading(other, best, lines)
                 few_more = scores[best][1] <= scores[other][1] + 1
                 if (
-                    (few_more and whole & other_split or best in other_quoted)
-                    and not (split & other_whole or other in quoted)
+                    (few_more and whole & other_split or other_quoted > 25)
+                    and not (split & other_whole or quoted)
                 ):
                     best = other
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=best))

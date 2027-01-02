@@ -153,6 +153,10 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
     ("name;sub;id,notes\n" + 'Ann,"a|b|c|d;e;f"\n' * 60, "a|b|c|d;e;f"),
     ("Report, 2026\nitem;size, mm;note;price\n" + "Nail;10;ok;1,50\n" * 60,
      "item: Nail, size, mm: 10, note: ok, price: 1,50"),
+    ("Report, 2026\nitem;price,net;tax\n" + 'Nail;"1,5 ";2\n' * 60, "item: Nail, price,net: 1,5, tax: 2"),
+    ("a,b,c,d,e,f,g,h;i,j;k,l\n" + '1,2,3,4,5,6,7,x;a,b;y,"a,b"\n' * 60, "a: 1, b: 2, c: 3"),
+    ("id\ta\tb\tc\tname\tprice, eur\n" + '1\tx\tx\tx\ta,"b\t5"\n' + "2\tx\tx\tx\tok\t1,5\n" * 59,
+     "id: 2, a: x, b: x, c: x, name: ok, price, eur: 1,5"),
     # Quotation marks that don't enclose a value
     ("id\tcol1\tcol2\n1\ta,\"b\t1,5\n2\tok\t2,5\n3\tok\t3,5\n4\tok\tc\",d\n5\ta,b\t5,5\n",
      "id: 2, col1: ok, col2: 2,5"),
@@ -166,7 +170,7 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
     ("id;text\n" + "1;yes, no\n" * 40 + "2;a, b, c\n" * 40, "id: 2, text: a, b, c"),
 ])
 def test_csv_separator(processor, tmp_path, table, expected):
-    (tmp_path / "a.csv").write_text(table)
+    (tmp_path / "a.csv").write_bytes(table.encode())
     assert expected in text_of(processor, tmp_path / "a.csv")
 
 

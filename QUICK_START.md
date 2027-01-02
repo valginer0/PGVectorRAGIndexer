@@ -1,4 +1,4 @@
-# Quick Start Guide - PGVectorRAGIndexer v2.17.8
+# Quick Start Guide - PGVectorRAGIndexer v2.17.9
 
 Get up and running in 5 minutes!
 > 🔒 **Network safety tip**
@@ -6,7 +6,7 @@ Get up and running in 5 minutes!
 > This helps prevent other users on the same network from accessing local services.
 > For home or private networks, this is not a concern.
 
-## 🆕 What's New in v2.17.8
+## 🆕 What's New in v2.17.9
 
 - **Reads Screenshots Again**: Version 2.17.8 lost part of the text in screenshots and in some clean scans, mostly small light letters on a dark background. RagVault now reads such pictures in two ways and keeps the better result. A page that needs both takes longer.
 - **Reads Large CSV Files Correctly**: Files with lists or decimal commas in a column are no longer split at the wrong character, and one unusually wide row no longer hides the column names.

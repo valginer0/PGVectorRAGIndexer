@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.17.9] - 2027-01-02
+
 ### Fixed
 - **Screenshots and some scans lost part of their text** in 2.17.8, mostly small
   light letters on a dark background and pale blue or orange letters on white.

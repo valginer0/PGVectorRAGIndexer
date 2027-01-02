@@ -1,4 +1,4 @@
-# PGVectorRAGIndexer v2.17.8
+# PGVectorRAGIndexer v2.17.9
 ![MCP Compatible](https://img.shields.io/badge/MCP-compatible-blue)
 
 **RagVault** — Self-hosted, privacy-first document search for individuals and organizations. Index PDFs, Word and Excel documents, presentations, text files, web content, and scanned documents. Find information using keywords or natural-language semantic search. Your documents stay on your own infrastructure.
@@ -111,9 +111,9 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ---
 
-## 🋹 What's New in v2.17.8
+## 🋹 What's New in v2.17.9
 
-### 🆕 Latest Fixes (v2.17.8)
+### 🆕 Latest Fixes (v2.17.9)
 
 - **✅ Reads Screenshots Again**: Version 2.17.8 lost part of the text in screenshots and in some clean scans, mostly small light letters on a dark background. RagVault now reads such pictures in two ways and keeps the better result. A page that needs both takes longer.
 - **✅ Reads Large CSV Files Correctly**: Files with lists or decimal commas in a column are no longer split at the wrong character, and one unusually wide row no longer hides the column names.
@@ -1075,8 +1075,8 @@ All development is maintained exclusively by PIVARO LLC to ensure code quality a
 
 
 
-**Version**: 2.17.8  
-**Last Updated**: 2027-01-01  
+**Version**: 2.17.9  
+**Last Updated**: 2027-01-02  
 **Status**: Production Ready ✅
 
 

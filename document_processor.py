@@ -1012,24 +1012,31 @@ class SpreadsheetLoader(DocumentLoader):
         """Read a CSV file with any common separator and uneven rows."""
         text = read_text_file(source_uri)
         csv.field_size_limit(2**31 - 1)
+        separators = ",;\t|"
 
         def score(separator: str) -> Tuple[int, int]:
             # The most rows with the same number of columns among the first 50. A row
             # that it leaves whole or cuts inside quotation marks counts as one of the
             # 50, unless there is nothing to split in it, as in a title.
-            rows = (
+            rows = list(islice((
                 row for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator)
                 if len(row) > 1 or re.search(r"[,;\t|]", "".join(row))
-            )
+            ), 50))
+            # A few lines above column names with another separator are not in the table:
+            # "Acme, Berlin" above "item;price;tax"
+            for other in separators.replace(separator, ""):
+                first = next((i for i, row in enumerate(rows) if other in "".join(row)), 0)
+                if 2 * first < len(rows) and len(rows[first]) == 1 and rows[first][0].count(other) > 1:
+                    rows = rows[first:]
             widths = Counter(
-                len(row) for row in islice(rows, 50)
+                len(row) for row in rows
                 if len(row) > 1 and not any(
                     cell.count('"') % 2 and re.search(r'[,;\t|]"|"[,;\t|]', cell) for cell in row
                 )
             )
             return max(((count, width) for width, count in widths.items()), default=(0, 0))
 
-        separator = max(",;\t|", key=score)
+        separator = max(separators, key=score)
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=separator))
 
     @staticmethod

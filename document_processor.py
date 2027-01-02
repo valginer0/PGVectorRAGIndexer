@@ -1022,19 +1022,25 @@ class SpreadsheetLoader(DocumentLoader):
             scores[separator] = max(((count, width) for width, count in widths.items()), default=(0, 0))
             ends[separator] = reader.line_num
 
-        def reading(separator: str, other: str, lines: List[str]) -> Tuple[set, set, int]:
-            """The lines that it splits, those that it leaves whole, and the number of split
-            rows with the other separator inside a quoted value."""
+        def reading(separator: str, other: str, lines: List[str]) -> Tuple[Dict[int, int], set, set]:
+            """The lines that it splits with their number of columns, those that it leaves
+            whole, and those with the other separator inside a quoted value."""
             s = re.escape(separator)
-            field = re.compile(rf'(?:^|{s})(?:"([^"]*(?:""[^"]*)*)"(?= *(?:{s}|[\r\n]|$)))?[^{s}\r\n]*')
-            split, whole, quoted, start = set(), set(), 0, 0
+            field = re.compile(
+                rf'(?:^|{s})(?:"([^"]*(?:""[^"]*)*)"(?= *(?:{s}|[\r\n]|$)))?[^{s}\r\n]*'
+            )
+            split, whole, quoted, start = {}, set(), set(), 0
             reader = csv.reader(lines, delimiter=separator)
             for row in reader:
-                (split if len(row) > 1 else whole).update(range(start, reader.line_num))
                 record = "".join(lines[start:reader.line_num])
+                numbers = range(start, reader.line_num)
                 start = reader.line_num
-                if len(row) > 1 and '"' in record:
-                    quoted += any(other in value for value in field.findall(record))
+                if len(row) == 1:
+                    whole.update(numbers)
+                    continue
+                split.update(dict.fromkeys(numbers, len(row)))
+                if '"' in record and any(other in value for value in field.findall(record)):
+                    quoted.update(numbers)
             return split, whole, quoted
 
         best = max(scores, key=scores.get)
@@ -1047,9 +1053,10 @@ class SpreadsheetLoader(DocumentLoader):
                 split, whole, quoted = reading(best, other, lines)
                 other_split, other_whole, other_quoted = reading(other, best, lines)
                 few_more = scores[best][1] <= scores[other][1] + 1
+                usual = {line for line, width in split.items() if width == scores[best][1]}
                 if (
-                    (few_more and whole & other_split or other_quoted > 25)
-                    and not (split & other_whole or quoted)
+                    (few_more and whole & other_split.keys() or usual <= other_quoted)
+                    and not (split.keys() & other_whole or quoted)
                 ):
                     best = other
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=best))

@@ -129,6 +129,9 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
      "item: Bolt, price: 2,5, tax: 3,5"),
     ("See Bob, Ann\nAsk Joe, Jim, or Al\nby mail, please\nName;Amount\nAnn;123\nJoe;5\n",
      "Name: Ann, Amount: 123"),
+    # A space after the closing quotation mark
+    ("name,notes\n" + 'Ann,"red;green;blue" \n' * 2 + 'Bob,"red;green;blue,tag" \n' * 2,
+     "name: Bob, notes: red;green;blue,tag"),
     ("id;text\n" + "1;yes, no\n" * 40 + "2;a, b, c\n" * 40, "id: 2, text: a, b, c"),
 ])
 def test_csv_separator(processor, tmp_path, table, expected):

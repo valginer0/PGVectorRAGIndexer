@@ -1014,7 +1014,7 @@ class SpreadsheetLoader(DocumentLoader):
 
         # Separators inside quoted values don't count
         unquoted = re.sub(
-            r'(^|[,;\t|])"[^"]*(?:""[^"]*)*"(?=[,;\t|\r\n]|\Z)', r"\1x", text, flags=re.M
+            r'(^|[,;\t|])"[^"]*(?:""[^"]*)*" *(?=[,;\t|\r\n]|\Z)', r"\1x", text, flags=re.M
         )
 
         def score(separator: str) -> Tuple[int, int]:

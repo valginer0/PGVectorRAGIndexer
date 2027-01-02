@@ -3,8 +3,8 @@ name: Outside reviews
 # The lock on main. A rule of the repository lets a commit into main only when this
 # has set the status "Outside reviews" on it: see scripts/check_reviews.py.
 #
-# All three triggers run the files of main, never those of the pull request, so a
-# change can't switch off its own check. Nothing from the pull request is run.
+# It runs the files of main, never those of the pull request, so a change can't switch
+# off its own check. (Only a changed copy, started by hand from another branch, could.)
 on:
   pull_request_target:
     branches: [main]
@@ -28,6 +28,8 @@ jobs:
     if: github.event_name != 'issue_comment' || github.event.issue.pull_request
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # One after the other, so that an older run can't replace a newer result
+    concurrency: outside-reviews-${{ inputs.commit || github.event.pull_request.number || github.event.issue.number }}
     steps:
       - uses: actions/checkout@v4
         with:

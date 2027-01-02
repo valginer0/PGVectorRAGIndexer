@@ -1022,36 +1022,36 @@ class SpreadsheetLoader(DocumentLoader):
             scores[separator] = max(((count, width) for width, count in widths.items()), default=(0, 0))
             ends[separator] = reader.line_num
 
-        def split_lines(separator: str, end: int) -> Tuple[set, set]:
-            """The last lines of the rows that it splits, and of those that it leaves whole."""
-            split, whole = set(), set()
-            reader = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+        def reading(separator: str, lines: List[str]) -> Tuple[set, set, str]:
+            """The lines that it splits, those that it leaves whole, and all quoted values."""
+            split, whole, quoted = set(), set(), ""
+            reader = csv.reader(lines, delimiter=separator)
+            start = 0
             for row in reader:
-                (split if len(row) > 1 else whole).add(reader.line_num)
-                if reader.line_num >= end:
-                    break
-            return split, whole
-
-        def has_in_quotes(separator: str, other: str, end: int) -> bool:
-            """Whether a quoted value contains the other separator, as in Ann,"red;green"."""
-            s, o = re.escape(separator), re.escape(other)
-            value = re.compile(rf'(?:^|{s})"[^"]*{o}[^"]*"(?={s}|[\r\n]|$)')
-            return any(value.search(line) for line in islice(io.StringIO(text, newline=""), end))
+                (split if len(row) > 1 else whole).update(range(start, reader.line_num))
+                raw = "".join(lines[start:reader.line_num])
+                start = reader.line_num
+                if len(row) > 1 and '"' in raw:
+                    quoted += "".join(
+                        cell for cell in row if '"' + cell.rstrip(" ").replace('"', '""') + '"' in raw
+                    )
+            return split, whole, quoted
 
         best = max(scores, key=scores.get)
-        # A list or decimal commas in every row look like columns too. But a semicolon
-        # doesn't split the column names "name,notes", and a comma splits all that it splits.
+        # A list or decimal commas in every row look like columns too. But a semicolon doesn't
+        # split the column names "name,notes", and a comma keeps the value "red;green" together.
+        # Many more columns are rather a real table below a title with the other separator.
         for other in sorted(scores, key=scores.get, reverse=True):
             if other != best and scores[other][0] == scores[best][0] == 50:
-                end = max(ends[other], ends[best])
-                split, whole = split_lines(best, end)
-                other_split, other_whole = split_lines(other, end)
+                lines = list(islice(io.StringIO(text, newline=""), max(ends[other], ends[best])))
+                split, whole, quoted = reading(best, lines)
+                other_split, other_whole, other_quoted = reading(other, lines)
+                few_more = scores[best][1] <= scores[other][1] + 1
                 if (
-                    (whole & other_split or has_in_quotes(other, best, end))
-                    and not (split & other_whole or has_in_quotes(best, other, end))
+                    (few_more and whole & other_split or best in other_quoted)
+                    and not (split & other_whole or other in quoted)
                 ):
                     best = other
-                    break
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=best))
 
     @staticmethod

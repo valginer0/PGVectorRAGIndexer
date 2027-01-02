@@ -1012,52 +1012,40 @@ class SpreadsheetLoader(DocumentLoader):
         """Read a CSV file with any common separator and uneven rows."""
         text = read_text_file(source_uri)
         csv.field_size_limit(2**31 - 1)
-        separators = ",;\t|"
-        sample = text[:1_000_000]
+        scores, ends = {}, {}
+        for separator in ",;\t|":
+            # The most rows with the same number of columns among the first 50 that it splits
+            widths = Counter()
+            reader = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+            for row in islice((row for row in reader if len(row) > 1), 50):
+                widths[len(row)] += 1
+            scores[separator] = max(((count, width) for width, count in widths.items()), default=(0, 0))
+            ends[separator] = reader.line_num
 
-        def in_quotes(pattern: str, replacement: str) -> str:
-            """Replace single characters or pairs by as many others inside quoted values."""
-            return re.sub(
-                r'(?m)((?:^|[,;\t|]) *")([^"]*(?:""[^"]*)*)(?=" *(?:[,;\t|\r\n]|\Z))',
-                lambda value: value[1] + re.sub(pattern, replacement, value[2]), sample
-            )
+        def unsplit(separator: str, end: int) -> set:
+            """The characters in rows that it leaves whole, and those before a quoted value that it cuts."""
+            found = set()
+            reader = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+            for row in reader:
+                if len(row) == 1:
+                    found.update(row[0])
+                for cell in row:
+                    if cell.count('"') % 2:
+                        found.update(re.findall(r'([,;\t|])"', cell))
+                if reader.line_num >= end:
+                    break
+            return found
 
-        # Lines above column names with another separator are not in the table:
-        # "Acme, Berlin" above "item;price;tax"
-        lines = list(islice((
-            line for line in re.finditer(r"[^\r\n]+", in_quotes(r"[,;\t|]", "x"))
-            if re.search(r"[,;\t|]", line[0])
-        ), 1000))
-        start = 0
-        for names in separators:
-            first = next((i for i, line in enumerate(lines) if names in line[0]), 0)
+        separator = max(scores, key=scores.get)
+        # A list or decimal commas in every row look like columns too. But a semicolon
+        # doesn't split the column names "name,notes", and a comma splits all that it splits.
+        for other in scores:
+            end = max(ends[other], ends[separator])
             if (
-                first and len(set(separators) & set(lines[first][0])) == 1
-                and lines[first][0].count(names) > (0 if first > 20 else 1)
-                and len(lines) - first - 1 > min(first, 10)
+                scores[other][0] == scores[separator][0] > 0 and other != separator
+                and other in unsplit(separator, end) and separator not in unsplit(other, end)
             ):
-                start = lines[first].start()
-                break
-        # Doubled quotation marks inside a quoted value don't enclose anything
-        sample = in_quotes('""', "''")[start:]
-
-        def score(separator: str) -> Tuple[int, int]:
-            # The most rows with the same number of columns among the first 50. A row
-            # that it leaves whole or cuts inside quotation marks counts as one of the
-            # 50, unless there is nothing to split in it, as in a title.
-            rows = islice((
-                row for row in csv.reader(io.StringIO(sample, newline=""), delimiter=separator)
-                if len(row) > 1 or re.search(r"[,;\t|]", "".join(row))
-            ), 50)
-            widths = Counter(
-                len(row) for row in rows
-                if len(row) > 1 and not any(
-                    cell.count('"') % 2 and re.search(r'[,;\t|] *"', cell) for cell in row
-                )
-            )
-            return max(((count, width) for width, count in widths.items()), default=(0, 0))
-
-        separator = max(separators, key=score)
+                return list(csv.reader(io.StringIO(text, newline=""), delimiter=other))
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=separator))
 
     @staticmethod

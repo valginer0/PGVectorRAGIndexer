@@ -162,6 +162,11 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
     ("name,tags;more,team,city\n" + '"Smith, John",red;green,sales,Boston\n' * 60,
      "name: Smith, John, tags;more: red;green, team: sales, city: Boston"),
     ("id\ta\tb\tc\tname\tprice, eur\n" + '1\tx\tx\tx\ta,"b\t5"\n' * 60, "id: 1, a: x, b: x, c: x, name: a"),
+    ("Report, 2026\ncode;price, net;tax\n" + ';"1,50";2\n' * 60, "price, net: 1,50, tax: 2"),
+    ("Report, 2026\nitem;price, net;note\n" + '"Bolt; M8";1,50;ok\n' * 60,
+     "item: Bolt; M8, price, net: 1,50, note: ok"),
+    ("Report; 2026\nname,tags;more\n" + '"Smith, John",red;green\n' * 60,
+     "name: Smith, John, tags;more: red;green"),
     # Quotation marks that don't enclose a value
     ("id\tcol1\tcol2\n1\ta,\"b\t1,5\n2\tok\t2,5\n3\tok\t3,5\n4\tok\tc\",d\n5\ta,b\t5,5\n",
      "id: 2, col1: ok, col2: 2,5"),

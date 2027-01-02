@@ -1022,14 +1022,14 @@ class SpreadsheetLoader(DocumentLoader):
             scores[separator] = max(((count, width) for width, count in widths.items()), default=(0, 0))
             ends[separator] = reader.line_num
 
-        def reading(separator: str, other: str, lines: List[str]) -> Tuple[Dict[int, int], set, set]:
+        def reading(separator: str, lines: List[str]) -> Tuple[Dict[int, int], set, Dict[int, str]]:
             """The lines that it splits with their number of columns, those that it leaves
-            whole, and those with the other separator inside a quoted value."""
+            whole, and the quoted values in the former."""
             s = re.escape(separator)
             field = re.compile(
-                rf'(?:^|{s})(?:"([^"]*(?:""[^"]*)*)"(?= *(?:{s}|[\r\n]|$)))?[^{s}\r\n]*'
+                rf'(?:{s}|^)(?:"([^"]*(?:""[^"]*)*)"(?=[ \t]*(?:{s}|[\r\n]|$)))?[^{s}\r\n]*'
             )
-            split, whole, quoted, start = {}, set(), set(), 0
+            split, whole, quoted, start = {}, set(), {}, 0
             reader = csv.reader(lines, delimiter=separator)
             for row in reader:
                 record = "".join(lines[start:reader.line_num])
@@ -1037,26 +1037,31 @@ class SpreadsheetLoader(DocumentLoader):
                 start = reader.line_num
                 if len(row) == 1:
                     whole.update(numbers)
-                    continue
-                split.update(dict.fromkeys(numbers, len(row)))
-                if '"' in record and any(other in value for value in field.findall(record)):
-                    quoted.update(numbers)
+                else:
+                    split.update(dict.fromkeys(numbers, len(row)))
+                    if '"' in record:
+                        quoted.update(dict.fromkeys(numbers, "".join(field.findall(record))))
             return split, whole, quoted
 
         best = max(scores, key=scores.get)
         # A list or decimal commas in every row look like columns too. But a semicolon doesn't
         # split the column names "name,notes", and a comma keeps the value "red;green" together.
         # Many more columns are rather a real table below a title with the other separator.
+        compared = set()
         for other in 2 * sorted(scores, key=scores.get, reverse=True):
-            if other != best and scores[other][0] == scores[best][0] == 50:
+            if scores[other][0] == scores[best][0] == 50 and other != best and (best, other) not in compared:
+                compared.add((best, other))
                 lines = list(islice(io.StringIO(text, newline=""), max(ends[other], ends[best])))
-                split, whole, quoted = reading(best, other, lines)
-                other_split, other_whole, other_quoted = reading(other, best, lines)
+                split, whole, quoted = reading(best, lines)
+                other_split, other_whole, other_quoted = reading(other, lines)
                 few_more = scores[best][1] <= scores[other][1] + 1
-                usual = {line for line, width in split.items() if width == scores[best][1]}
+                usual = [line for line, width in split.items() if width == scores[best][1]]
+                # Values that had to be quoted show that the chosen separator is right
+                needed = re.search(rf'[{re.escape(best + other)}"\r\n]', "".join(quoted.values()))
                 if (
-                    (few_more and whole & other_split.keys() or usual <= other_quoted)
-                    and not (split.keys() & other_whole or quoted)
+                    (few_more and whole & other_split.keys()
+                     or all(best in other_quoted.get(line, "") for line in usual))
+                    and not (needed or split.keys() & other_whole)
                 ):
                     best = other
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=best))

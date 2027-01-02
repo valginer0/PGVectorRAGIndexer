@@ -114,21 +114,26 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
     assert text_of(processor, tmp_path / "a.csv").count("name: Ann, notes: red") == 2
 
 
-def test_csv_with_missing_last_values(processor, tmp_path):
-    rows = "Ann,red;green,x\n" * 2 + "Cat,red;green;blue\nDog,red;green;blue;yellow\n"
-    (tmp_path / "a.csv").write_text("name,notes,extra\n" + rows)
-    assert "name: Dog, notes: red;green;blue;yellow" in text_of(processor, tmp_path / "a.csv")
-
-
-def test_csv_with_commas_in_the_title_and_the_values(processor, tmp_path):
-    rows = "Nail;1,5;2\n" * 30 + "Bolt;2,5;3,5\n" * 30
-    (tmp_path / "a.csv").write_text("Acme, Berlin\nReport, 2026\nitem;price;tax\n" + rows)
-    assert "item: Nail, price: 1,5, tax: 2" in text_of(processor, tmp_path / "a.csv")
-
-
-def test_csv_with_semicolons_and_decimal_commas(processor, tmp_path):
-    (tmp_path / "a.csv").write_text("item;price;tax\n" + "Nail;1,5;2,5\n" * 60 + "Bolt;2,5;3,5;note\n" * 2)
-    assert "item: Nail, price: 1,5, tax: 2,5" in text_of(processor, tmp_path / "a.csv")
+@pytest.mark.parametrize("table, expected", [
+    ("name,notes\n" + "Ann,red;green\n" * 60, "name: Ann, notes: red;green"),
+    ("item;price;tax\n" + "Nail;1,5;2,5\n" * 60, "item: Nail, price: 1,5, tax: 2,5"),
+    # Values, titles, names and notes with the other separator
+    ("name,notes,extra\n" + "Ann,red;green,x\n" * 2 + "Cat,red;green;blue\nDog,red;green;blue;yellow\n",
+     "name: Dog, notes: red;green;blue;yellow"),
+    ("name,notes\nAnn;Smith\n" + "Bob,red;green\n" * 3, "name: Bob, notes: red;green"),
+    ("Acme, Berlin\nReport, 2026\nitem;price;tax\n" + "Nail;1,5;2\n" * 30 + "Bolt;2,5;3,5\n" * 30,
+     "item: Nail, price: 1,5, tax: 2"),
+    ("Acme, Berlin\nReport, 2026\nitem;price, net;tax\n" + "Nail;1,5;2,5\n" * 10,
+     "item: Nail, price, net: 1,5, tax: 2,5"),
+    ("item;price;tax\n" + "Nail;1,5;2,5\n" * 50 + "Note: in EUR, net\n" + "Bolt;2,5;3,5\n" * 50,
+     "item: Bolt, price: 2,5, tax: 3,5"),
+    ("See Bob, Ann\nAsk Joe, Jim, or Al\nby mail, please\nName;Amount\nAnn;123\nJoe;5\n",
+     "Name: Ann, Amount: 123"),
+    ("id;text\n" + "1;yes, no\n" * 40 + "2;a, b, c\n" * 40, "id: 2, text: a, b, c"),
+])
+def test_csv_separator(processor, tmp_path, table, expected):
+    (tmp_path / "a.csv").write_text(table)
+    assert expected in text_of(processor, tmp_path / "a.csv")
 
 
 def test_csv_with_long_notes_above_the_table(processor, tmp_path):

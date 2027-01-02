@@ -37,6 +37,34 @@ without condition 1 is an unauthenticated API on the network.
 
 ## Results
 
+### v2.17.9 — PASSED, 2027-01-02
+
+**Fresh installations and an update**, on clean GitHub machines, from the signed MSI
+of the release page (12,349,440 bytes, SHA-256
+`d46091c4a137be209bcf87d02dde8cd7ab9bf01530b2aaaa29a704ab282196b9`, signature valid and
+timestamped) and the published `install.command` and `2.17.9` image.
+
+| | Observed |
+|---|---|
+| Fresh Windows, 3 started | **2 of 2 finished runs worked**: server healthy, desktop app opened with "API: Ready". The third gave no result: GitHub lost contact with the machine, cause unknown |
+| Windows update from v2.17.8 | The sample document and its 10 chunks were kept; server on 2.17.9; desktop app v2.17.9 opened with "API: Ready" |
+| Fresh Mac (Apple silicon) | Installation completed; the app's code loads. These machines cannot run Docker, so no server |
+| 1 | App on `ghcr.io/valginer0/pgvectorragindexer:2.17.9`, published on loopback |
+| 2 | Uploads and searches worked with no `X-API-Key` header |
+| 3 | Desktop app v2.17.9 connected |
+
+**Reading files**, the reason for this release: in the published image all 23 kinds of
+pictures of the reading test and all 93 tests with messy documents pass. In each finished
+Windows run, a search found text in a dark screenshot, a scanned page behind a typed cover,
+the second sheet of an Excel file and a CSV file with lists in a column.
+
+**Reviews:** OpenAI and Gemini reviewed the last commit of pull requests 23 to 27, with
+nothing left to fix. The release script checked this before it started.
+
+The restart during the Windows setup was simulated by starting the setup again.
+
+**Not tested:** a real restart, the Windows SmartScreen warning, and the server on a Mac.
+
 ### v2.17.8 — PASSED, 2027-01-01
 
 **Fresh installations and an update**, on clean GitHub machines, from the signed MSI

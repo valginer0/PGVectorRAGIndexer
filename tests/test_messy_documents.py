@@ -141,6 +141,7 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
      "item: Nail, price: 1,50, note: ok"),
     ('name,notes\nAnn,ok\nBob,ok\n"Cat;Smith;Jones"\n' + "Dog,red;green;blue\n" * 4,
      "name: Dog, notes: red;green;blue"),
+    ('"Report, 2026"\nitem;price,net;tax\n' + "Nail;1,5;2\n" * 60, "item: Nail, price,net: 1,5, tax: 2"),
     # Quotation marks that don't enclose a value
     ("id\tcol1\tcol2\n1\ta,\"b\t1,5\n2\tok\t2,5\n3\tok\t3,5\n4\tok\tc\",d\n5\ta,b\t5,5\n",
      "id: 2, col1: ok, col2: 2,5"),

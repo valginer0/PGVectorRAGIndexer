@@ -1022,31 +1022,32 @@ class SpreadsheetLoader(DocumentLoader):
             scores[separator] = max(((count, width) for width, count in widths.items()), default=(0, 0))
             ends[separator] = reader.line_num
 
-        def unsplit(separator: str, end: int) -> set:
-            """The characters in rows that it leaves whole, and those before a quoted value that it cuts."""
-            found = set()
+        def split_and_whole(separator: str, end: int) -> Tuple[set, set]:
+            """The last lines of the rows that it splits, and of those that it leaves whole.
+
+            Rows that it cuts inside a quoted value are with the latter.
+            """
+            split, whole = set(), set()
             reader = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
             for row in reader:
-                if len(row) == 1:
-                    found.update(row[0])
-                for cell in row:
-                    if cell.count('"') % 2:
-                        found.update(re.findall(r'([,;\t|])"', cell))
+                cut = any(cell.count('"') % 2 and re.search(r'[,;\t|]"', cell) for cell in row)
+                (split if len(row) > 1 and not cut else whole).add(reader.line_num)
                 if reader.line_num >= end:
                     break
-            return found
+            return split, whole
 
-        separator = max(scores, key=scores.get)
+        best = max(scores, key=scores.get)
         # A list or decimal commas in every row look like columns too. But a semicolon
         # doesn't split the column names "name,notes", and a comma splits all that it splits.
         for other in scores:
-            end = max(ends[other], ends[separator])
-            if (
-                scores[other][0] == scores[separator][0] > 0 and other != separator
-                and other in unsplit(separator, end) and separator not in unsplit(other, end)
-            ):
-                return list(csv.reader(io.StringIO(text, newline=""), delimiter=other))
-        return list(csv.reader(io.StringIO(text, newline=""), delimiter=separator))
+            if other != best and scores[other][0] == scores[best][0] > 0:
+                end = max(ends[other], ends[best])
+                split, whole = split_and_whole(best, end)
+                other_split, other_whole = split_and_whole(other, end)
+                if whole & other_split and not split & other_whole:
+                    best = other
+                    break
+        return list(csv.reader(io.StringIO(text, newline=""), delimiter=best))
 
     @staticmethod
     def _rows_to_documents(rows: List[List[Any]], label: str, source_uri: str) -> List[Document]:

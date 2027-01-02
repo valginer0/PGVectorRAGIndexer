@@ -1,6 +1,6 @@
 """Refuse a release if any code in it was not reviewed by OpenAI and by Gemini.
 
-    python3 scripts/check_reviews.py             # everything since the last tag
+    python3 scripts/check_reviews.py             # everything since the last release
     python3 scripts/check_reviews.py FROM TO     # the same for another range
     python3 scripts/check_reviews.py --copy DIR PR...   # copies of pull requests for Gemini
 
@@ -74,7 +74,9 @@ def gemini_labels(since):
     for comment in pages(f"{GEMINI_REPO}/issues/comments?since={since}"):
         done = re.match(r"\*\*Gemini review\*\* of ([0-9a-f]{7,40})", comment["body"])
         # Gemini's tool answers under this account. So does Claude, but through its app.
+        # The mark at the end is missing when the review was cut off.
         if (not done or comment["user"]["login"] != GEMINI
+                or not re.search(r"<!-- gemini-review:\d+ -->\s*$", comment["body"])
                 or comment["performed_via_github_app"]):
             continue
         try:
@@ -82,6 +84,8 @@ def gemini_labels(since):
         except subprocess.CalledProcessError:
             continue  # A review of something else
         for file in files:
+            if file["type"] != "file":
+                continue
             blob = api(f"{GEMINI_REPO}/git/blobs/{file['sha']}")
             labels.add(base64.b64decode(blob["content"]).decode("utf-8", "replace").split("\n")[0])
     return labels
@@ -89,7 +93,7 @@ def gemini_labels(since):
 
 def missing_reviews(start, end):
     pulls, problems = {}, []
-    for commit in run("git", "rev-list", f"{start}..{end}").split():
+    for commit in run("git", "rev-list", "--first-parent", f"{start}..{end}").split():
         if not any(is_code(f) for f in changed_files(commit)):
             continue
         merged = [p for p in api(f"{REPO}/commits/{commit}/pulls") if p["merged_at"]]
@@ -126,7 +130,12 @@ def copy(folder, numbers):
 def main(arguments):
     if arguments[:1] == ["--copy"]:
         return copy(arguments[1], arguments[2:])
-    start, end = arguments or (run("git", "describe", "--tags", "--abbrev=0", "HEAD").strip(), "HEAD")
+    if arguments:
+        start, end = arguments
+    else:
+        # Not the last tag: a release that stopped halfway leaves one on this computer
+        start, end = api(f"{REPO}/releases/latest")["tag_name"], "HEAD"
+        run("git", "fetch", "-q", "origin", f"refs/tags/{start}:refs/tags/{start}")
     problems = missing_reviews(start, end)
     if problems:
         sys.exit("No release: reviews are missing.\n  " + "\n  ".join(problems))

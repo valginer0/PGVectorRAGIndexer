@@ -9,7 +9,7 @@ HEAD = "a" * 40
 GEMINI_ANSWER = {
     "user": {"login": check_reviews.GEMINI},
     "performed_via_github_app": None,
-    "body": "**Gemini review** of 1234567890, by a model",
+    "body": "**Gemini review** of 1234567890, by a model\n\n<!-- gemini-review:1 -->\n",
 }
 LABEL = check_reviews.LABEL.format(7, HEAD)
 
@@ -30,7 +30,7 @@ def github(monkeypatch):
         if "/git/blobs/" in path:
             return {"content": base64.b64encode(answers["copy"].encode()).decode()}
         if "/contents/review" in path:
-            return [{"sha": "1"}]
+            return [{"sha": "1", "type": "file"}, {"sha": "2", "type": "dir"}]
         if "/commits/" in path:
             return answers["pulls"]
         if path.startswith(check_reviews.GEMINI_REPO):
@@ -73,6 +73,7 @@ def test_missing_openai_review_is_reported(github, change):
 @pytest.mark.parametrize("change", [
     {"gemini": []},
     {"gemini": [{**GEMINI_ANSWER, "body": "**Gemini review: not done**"}]},
+    {"gemini": [{**GEMINI_ANSWER, "body": "**Gemini review** of 1234567890, cut off"}]},
     {"gemini": [{**GEMINI_ANSWER, "user": {"login": "someone"}}]},
     {"gemini": [{**GEMINI_ANSWER, "performed_via_github_app": {"slug": "claude"}}]},
     {"copy": check_reviews.LABEL.format(7, "b" * 40)},  # an older commit

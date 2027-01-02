@@ -1,0 +1,39 @@
+name: OCR Quality
+
+# The other test runs have no Tesseract and skip every OCR test. This one runs
+# them in the image customers get, so a change that reads any kind of picture
+# worse turns the pull request red.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  # A new base image can bring another Tesseract
+  workflow_run:
+    workflows: [ Build Base Image ]
+    types: [ completed ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ocr-quality:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Run the OCR tests with the Tesseract that customers have
+      run: |
+        docker run --rm -v "$PWD:/src:ro" -w /src -e OMP_THREAD_LIMIT=1 \
+          --entrypoint sh ghcr.io/valginer0/pgvectorragindexer:base -ec '
+            tesseract --version
+            pip install -q --root-user-action=ignore -r requirements.txt pytest pytest-asyncio
+            # Without this the tests would be skipped, and the run still green
+            python -c "import document_processor; assert document_processor.OCR_AVAILABLE"
+            python -m pytest -p no:cacheprovider -q -rs \
+              tests/test_ocr_benchmark.py tests/test_messy_documents.py tests/test_ocr.py
+          '

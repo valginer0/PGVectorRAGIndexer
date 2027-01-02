@@ -23,6 +23,18 @@ Parse `$ARGUMENTS`: bump type `major|minor|patch` or explicit `x.y.z`
    faster):
    `source venv/bin/activate && python -m pytest tests/ --ignore=tests/test_upload_endpoint.py --ignore=tests/test_web_ui.py --ignore=tests/test_web_ui_integration.py -q`
 
+3. **Reviews.** Every code pull request in this release has a review by OpenAI
+   (`@codex review` on the pull request) and one by Gemini (`/gemini review`
+   on a draft pull request in valginer0/pivarofoundry holding a copy of the
+   change). Check each finding against the code; fix the real ones. No review
+   means no release: 2.17.8 went out without one and read some files worse.
+4. **Reading quality.** If `document_processor.py`, the loaders, Tesseract or
+   the base image changed since the last tag, build the image and compare it
+   with the last release on real files, not only invented ones:
+   `python scripts/compare_reading.py ghcr.io/valginer0/pgvectorragindexer:<last> <new image> <folder of real files>`
+   It changes nothing. Explain or fix every file it lists before release. Keep
+   names and contents of personal files out of GitHub and reports.
+
 ## Phase 2 — Extra-docs sweep (things release.sh does NOT update)
 
 `scripts/update_version_docs.py` (invoked by release.sh) already handles:

@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -107,28 +108,101 @@ class EncryptedPDFError(DocumentProcessingError):
     pass
 
 
-def ocr_image(image, config) -> str:
-    """Read the text in a picture of a page.
-
-    Evens out shadows first: in a phone photo, text on the darker side of the
-    paper is otherwise left out without any error. Page segmentation mode 1 also
-    detects pages that are sideways or upside down.
-    """
-    gray = image.convert("L")
-    small = gray.resize(
-        (max(1, gray.width // 16), max(1, gray.height // 16)), Image.BILINEAR
+def _even_out(channel) -> "np.ndarray":
+    """Divide by the brightness of the paper around each point, so shadows go."""
+    small = channel.resize(
+        (max(1, channel.width // 16), max(1, channel.height // 16)), Image.BILINEAR
     )
     paper = small.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(4))
     paper = np.maximum(
-        np.asarray(paper.resize(gray.size, Image.BILINEAR), dtype="float32"), 1
+        np.asarray(paper.resize(channel.size, Image.BILINEAR), dtype="float32"), 1
     )
-    even = np.clip(np.asarray(gray, dtype="float32") / paper * 255, 0, 255)
-    return pytesseract.image_to_string(
-        Image.fromarray(even.astype("uint8")),
+    even = np.asarray(channel, dtype="float32") / paper * 255
+    return np.clip(even, 0, 255).astype("uint8")
+
+
+def _read_with_score(
+    image, config, layout: int, timeout: float
+) -> Tuple[str, Tuple[int, int]]:
+    """The text in a picture, and its score, to compare with other readings of it.
+
+    The score is the number of letters and digits in words Tesseract is fairly sure
+    of. Single Latin ones don't count: they are often specks. With as many, more
+    text wins, so that an empty reading never beats one with text.
+    """
+    found = pytesseract.image_to_data(
+        image,
         lang=config.ocr.language,
-        config="--psm 1",
-        timeout=config.ocr.timeout,
+        config=f"--psm {layout}",
+        timeout=timeout,
+        output_type=pytesseract.Output.DICT,
     )
+    text, characters, last = "", 0, None
+    for i, word in enumerate(found["text"]):
+        word = str(word).strip()
+        if not word:
+            continue
+        line = (found["block_num"][i], found["par_num"][i], found["line_num"][i])
+        if last is not None:
+            text += " " if line == last else "\n" if line[:2] == last[:2] else "\n\n"
+        text, last = text + word, line
+        if float(found["conf"][i]) >= 60:
+            length = sum(c.isalnum() for c in word)
+            if length > 1 or not word.isascii():
+                characters += length
+    return text, (characters, len(text))
+
+
+def ocr_image(image, config) -> str:
+    """Read the text in a picture of a page.
+
+    Reads it as it is, and with the shadows evened out: in a phone photo, text on
+    the darker side of the paper is otherwise left out without any error. But that
+    loses lines of some office scans and screenshots. The better reading is kept.
+    Page segmentation mode 1 also detects pages that are sideways or upside down.
+    It can be wrong about that, so the picture as it is is read without it (3).
+    """
+    image = image.convert("L" if image.mode == "L" else "RGB")  # Also drops its file format
+    gray = image.convert("L")
+    pixels = np.asarray(gray, dtype="int16")
+    grain = np.median(np.abs(np.diff(pixels, axis=1))) if image.width > 1 else 0
+    copies = [(image, 3)]
+
+    # The evening takes the brightest spots for paper, so dark screenshots are inverted
+    if np.median(pixels) < 128 and _light_on_dark(gray):
+        image, gray = ImageOps.invert(image), ImageOps.invert(gray)
+    even = _even_out(gray)
+    copies.append((Image.fromarray(even), 1))
+
+    # Pale blue or orange letters vanish in a grey copy, so each colour is evened
+    # by itself and the darkest result kept. With grain, that only adds noise.
+    if grain == 0 and image.mode != "L":
+        darkest = np.minimum.reduce([_even_out(channel) for channel in image.split()])
+        if (even.astype("int16") - darkest > 30).mean() > 0.001:
+            copies.append((Image.fromarray(darkest), 1))
+
+    results, problem = [], None
+    end = time.monotonic() + config.ocr.timeout
+    for left, (copy, layout) in zip(range(len(copies), 0, -1), copies):
+        # All readings together take no longer than one is allowed to
+        share = max(1, (end - time.monotonic()) / left)
+        try:
+            results.append(_read_with_score(copy, config, layout, share))
+        except RuntimeError as e:  # Also how pytesseract reports a timeout
+            logger.warning(f"One of {len(copies)} readings of a picture failed: {e}")
+            problem = e
+    if not results:
+        raise problem
+    return max(results, key=lambda r: r[1])[0]
+
+
+def _light_on_dark(gray) -> bool:
+    """True if most letters are brighter than what is around them."""
+    gray = gray.resize((max(1, gray.width // 2), max(1, gray.height // 2)), Image.BOX)
+    contrast = np.asarray(gray, dtype="int16") - np.asarray(
+        gray.filter(ImageFilter.BoxBlur(10)), dtype="int16"
+    )
+    return bool((contrast > 40).sum() > 1.25 * (contrast < -40).sum())
 
 
 def read_text_file(path: str) -> str:

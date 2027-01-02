@@ -9,7 +9,7 @@ HEAD = "a" * 40
 GEMINI_ANSWER = {
     "user": {"login": check_reviews.GEMINI},
     "performed_via_github_app": None,
-    "body": "**Gemini review** of 1234567890, by a model\n\n<!-- gemini-review:1 -->\n",
+    "body": "**Gemini review** of 1234567890, by a model\n\n**Pull request 7: nothing left to fix.**\n\n<!-- gemini-review:1 -->\n",
 }
 LABEL = check_reviews.LABEL.format(7, HEAD)
 
@@ -22,8 +22,12 @@ def github(monkeypatch):
         "pulls": [{"number": 7, "merged_at": "x", "created_at": "2027-01-01", "head": {"sha": HEAD}}],
         "reviews": [{"user": {"login": check_reviews.CODEX}, "commit_id": HEAD}],
         "comments": [],
+        "findings": [
+            {"id": 5, "user": {"login": check_reviews.CODEX}, "path": "a.py", "body": "Wrong"},
+            {"id": 6, "user": {"login": "someone"}, "path": "a.py", "body": "Fixed", "in_reply_to_id": 5},
+        ],
         "gemini": [GEMINI_ANSWER],
-        "copy": LABEL + "\n\nthe patch",
+        "copy": LABEL + "\n\nthe patch\n\nOpenAI finding 5 on a.py",
     }
 
     def api(path):
@@ -35,6 +39,8 @@ def github(monkeypatch):
             return answers["pulls"]
         if path.startswith(check_reviews.GEMINI_REPO):
             return answers["gemini"]
+        if "/pulls/7/comments" in path:
+            return answers["findings"]
         return answers["reviews" if "/reviews" in path else "comments"]
 
     monkeypatch.setattr(check_reviews, "api", api)
@@ -81,6 +87,34 @@ def test_missing_openai_review_is_reported(github, change):
 def test_missing_gemini_review_is_reported(github, change):
     github.update(change)
     assert "no Gemini review" in missing() and "OpenAI" not in missing()
+
+
+@pytest.mark.parametrize("line", [
+    "Pull request 7: still to fix",
+    "Pull request 17: nothing left to fix",
+    "I can't say Pull request 7: nothing left to fix",
+    "",
+])
+def test_findings_left_to_fix_are_reported(github, line):
+    body = f"**Gemini review** of 1234567890, by a model\n\n{line}\n\n<!-- gemini-review:1 -->"
+    github["gemini"] = [GEMINI_ANSWER, {**GEMINI_ANSWER, "body": body}]
+    assert "nothing is left to fix" in missing()
+
+
+def test_openai_finding_that_gemini_has_not_checked_is_reported(github):
+    github["copy"] = LABEL + "\n\nthe patch"
+    assert "has not checked OpenAI's findings [5]" in missing()
+
+
+def test_copy_holds_findings_and_answers(github, monkeypatch, tmp_path):
+    api = check_reviews.api
+    monkeypatch.setattr(check_reviews, "api", lambda path: {
+        "title": "A change", "head": {"sha": HEAD}, "base": {"ref": "main", "sha": "b"},
+    } if path.endswith("/pulls/7") else api(path))
+    check_reviews.copy(tmp_path, ["7"])
+    github["copy"] = (tmp_path / "pull-7.patch").read_text(encoding="utf-8")
+    assert "OpenAI finding 5 on a.py\nWrong\n\nAnswer:\nFixed" in github["copy"]
+    assert missing() == ""
 
 
 def test_code_without_a_pull_request_is_reported(github):

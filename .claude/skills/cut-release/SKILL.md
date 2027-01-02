@@ -75,7 +75,9 @@ tags `vX.Y.Z`, pushes main + the tag.
 `scripts/check_reviews.py`: each code pull request since the last tag needs a
 review of its LAST commit by OpenAI (`@codex review` on it) and by Gemini
 (`scripts/check_reviews.py --copy review <numbers>` inside a draft pull request
-in valginer0/PivaroFoundry, then the comment `/gemini review`). Run the check
+in valginer0/PivaroFoundry, then the comment that it prints). Do OpenAI first:
+Gemini also checks that OpenAI's findings were dealt with, and has to write that
+nothing is left to fix. Run the check
 yourself BEFORE asking the user to approve a release, and never ask with a
 review missing. Answer or fix every finding first. Never remove the check.
 

@@ -10,7 +10,11 @@ Gemini, asked afterwards, found the fault at once. A written rule can be forgott
 
 OpenAI reviews the pull request itself (comment `@codex review`). Gemini can only
 review in PivaroFoundry: put the copies in a draft pull request there and comment
-`/gemini review`. Both must have seen the last commit of the pull request.
+the request that --copy prints. Both must have seen the last commit of the pull request.
+
+A review alone does not show that its findings were dealt with. So each copy also
+holds all findings by OpenAI with the answers to them, and Gemini has to say for each
+pull request that nothing is left to fix.
 """
 
 import base64
@@ -25,6 +29,15 @@ GEMINI_REPO = "repos/valginer0/PivaroFoundry"
 CODEX = "chatgpt-codex-connector[bot]"
 GEMINI = "valginer0"
 LABEL = "PGVectorRAGIndexer pull request {} at {}"
+FINDING = "OpenAI finding {}"
+DONE = "Pull request {}: nothing left to fix"
+REQUEST = f"""/gemini review
+Each file in `review/` is a pull request of PGVectorRAGIndexer: first the patch, then every
+finding by OpenAI with the answer to it. Check in the patch, not in the answers, that each
+finding is fixed or needs no fix, and look for faults of your own, above all anything that
+worked before the patch and no longer does. Close with one line for each pull request, alone on
+its line. Write exactly "{DONE.format("N")}" with its number, or
+"Pull request N: still to fix" if a finding, OpenAI's or yours, needs a change before the release."""
 
 
 def run(*command):
@@ -68,9 +81,20 @@ def seen_by_codex(number, head):
                for c in pages(f"{REPO}/issues/{number}/comments"))
 
 
-def gemini_labels(since):
-    """The labels of all copies that Gemini has answered on."""
-    labels = set()
+def openai_findings(number):
+    """All comments on the lines of the pull request, by the finding that they answer."""
+    findings = {}
+    for comment in pages(f"{REPO}/pulls/{number}/comments"):
+        if comment.get("in_reply_to_id") in findings:
+            findings[comment["in_reply_to_id"]].append(comment)
+        elif comment["user"]["login"] == CODEX:
+            findings[comment["id"]] = [comment]
+    return findings
+
+
+def gemini_answers(since):
+    """For the label of each copy that Gemini has answered on: the copy and its last answer."""
+    answers = {}
     for comment in pages(f"{GEMINI_REPO}/issues/comments?since={since}"):
         done = re.match(r"\*\*Gemini review\*\* of ([0-9a-f]{7,40})", comment["body"])
         # Gemini's tool answers under this account. So does Claude, but through its app.
@@ -87,8 +111,14 @@ def gemini_labels(since):
             if file["type"] != "file":
                 continue
             blob = api(f"{GEMINI_REPO}/git/blobs/{file['sha']}")
-            labels.add(base64.b64decode(blob["content"]).decode("utf-8", "replace").split("\n")[0].rstrip("\r"))
-    return labels
+            text = base64.b64decode(blob["content"]).decode("utf-8", "replace")
+            answers[text.split("\n")[0].rstrip("\r")] = text, comment["body"]
+    return answers
+
+
+def says_done(answer, number):
+    """Whether the line is there by itself, in bold or as a list item too."""
+    return bool(re.search(rf"^[\W_]*{re.escape(DONE.format(number))}[\W_]*$", answer, re.M | re.I))
 
 
 def missing_reviews(start, end):
@@ -103,13 +133,20 @@ def missing_reviews(start, end):
             pulls[pull["number"]] = pull
     if not pulls:
         return problems
-    labels = gemini_labels(min(p["created_at"] for p in pulls.values()))
+    answers = gemini_answers(min(p["created_at"] for p in pulls.values()))
     for number, pull in sorted(pulls.items()):
         head = pull["head"]["sha"]
         if not seen_by_codex(number, head):
             problems.append(f"Pull request {number}: no OpenAI review of its last commit {head[:10]}.")
-        if LABEL.format(number, head) not in labels:
+        if LABEL.format(number, head) not in answers:
             problems.append(f"Pull request {number}: no Gemini review of its last commit {head[:10]}.")
+            continue
+        text, answer = answers[LABEL.format(number, head)]
+        unseen = [f for f in openai_findings(number) if FINDING.format(f) not in text]
+        if unseen:
+            problems.append(f"Pull request {number}: Gemini has not checked OpenAI's findings {unseen}.")
+        if not says_done(answer, number):
+            problems.append(f"Pull request {number}: Gemini does not say that nothing is left to fix.")
     return problems
 
 
@@ -121,11 +158,16 @@ def copy(folder, numbers):
         head = pull["head"]["sha"]
         run("git", "fetch", "-q", "origin", pull["base"]["ref"], f"refs/pull/{number}/head")
         patch = run("git", "diff", "-U12", f"{pull['base']['sha']}...{head}")
+        text = f"{pull['title']}\n\n{patch}"
+        for finding, comments in openai_findings(number).items():
+            text += f"\n\n{FINDING.format(finding)} on {comments[0]['path']}\n"
+            text += "\n\nAnswer:\n".join(c["body"] for c in comments)
         # Gemini's tool takes Python decorators for email addresses
-        patch = re.sub(r"@(?=[A-Za-z])", "(at)", patch)
+        text = re.sub(r"@(?=[A-Za-z])", "(at)", text)
         path = Path(folder) / f"pull-{number}.patch"
-        path.write_bytes(f"{LABEL.format(number, head)}\n\n{pull['title']}\n\n{patch}".encode("utf-8"))
+        path.write_bytes(f"{LABEL.format(number, head)}\n\n{text}".encode("utf-8"))
         print(path)
+    print(f"\nThe comment for Gemini:\n\n{REQUEST}")
 
 
 def main(arguments):
@@ -140,7 +182,7 @@ def main(arguments):
     problems = missing_reviews(start, end)
     if problems:
         sys.exit("No release: reviews are missing.\n  " + "\n  ".join(problems))
-    print(f"All code since {start} was reviewed by OpenAI and Gemini.")
+    print(f"All code since {start} was reviewed by OpenAI and Gemini, with nothing left to fix.")
 
 
 if __name__ == "__main__":

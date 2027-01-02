@@ -1022,29 +1022,34 @@ class SpreadsheetLoader(DocumentLoader):
             scores[separator] = max(((count, width) for width, count in widths.items()), default=(0, 0))
             ends[separator] = reader.line_num
 
-        def split_and_whole(separator: str, end: int) -> Tuple[set, set]:
-            """The last lines of the rows that it splits, and of those that it leaves whole.
-
-            Rows that it cuts inside a quoted value are with the latter.
-            """
+        def split_lines(separator: str, end: int) -> Tuple[set, set]:
+            """The last lines of the rows that it splits, and of those that it leaves whole."""
             split, whole = set(), set()
             reader = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
             for row in reader:
-                cut = any(cell.count('"') % 2 and re.search(r'[,;\t|]"', cell) for cell in row)
-                (split if len(row) > 1 and not cut else whole).add(reader.line_num)
+                (split if len(row) > 1 else whole).add(reader.line_num)
                 if reader.line_num >= end:
                     break
             return split, whole
 
+        def has_in_quotes(separator: str, other: str, end: int) -> bool:
+            """Whether a quoted value contains the other separator, as in Ann,"red;green"."""
+            s, o = re.escape(separator), re.escape(other)
+            value = re.compile(rf'(?:^|{s})"[^"]*{o}[^"]*"(?={s}|[\r\n]|$)')
+            return any(value.search(line) for line in islice(io.StringIO(text, newline=""), end))
+
         best = max(scores, key=scores.get)
         # A list or decimal commas in every row look like columns too. But a semicolon
         # doesn't split the column names "name,notes", and a comma splits all that it splits.
-        for other in scores:
-            if other != best and scores[other][0] == scores[best][0] > 0:
+        for other in sorted(scores, key=scores.get, reverse=True):
+            if other != best and scores[other][0] == scores[best][0] == 50:
                 end = max(ends[other], ends[best])
-                split, whole = split_and_whole(best, end)
-                other_split, other_whole = split_and_whole(other, end)
-                if whole & other_split and not split & other_whole:
+                split, whole = split_lines(best, end)
+                other_split, other_whole = split_lines(other, end)
+                if (
+                    (whole & other_split or has_in_quotes(other, best, end))
+                    and not (split & other_whole or has_in_quotes(best, other, end))
+                ):
                     best = other
                     break
         return list(csv.reader(io.StringIO(text, newline=""), delimiter=best))

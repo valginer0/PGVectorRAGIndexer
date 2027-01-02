@@ -191,11 +191,12 @@ def lock(target):
     """Set the status of a commit, or of the last one of a pull request. GitHub runs this on main."""
     if re.fullmatch(r"[0-9a-f]{40}", target):
         head = target
-        pulls = [p for p in api(f"{REPO}/commits/{head}/pulls") if p["state"] == "open" and p["head"]["sha"] == head]
+        pulls = [p for p in api(f"{REPO}/commits/{head}/pulls")
+                 if p["state"] == "open" and p["head"]["sha"] == head and p["base"]["ref"] == "main"]
         run("git", "fetch", "-q", "origin", head)
     else:
         pulls = [api(f"{REPO}/pulls/{int(target)}")]
-        if pulls[0]["state"] != "open":
+        if pulls[0]["state"] != "open" or pulls[0]["base"]["ref"] != "main":
             return
         head = pulls[0]["head"]["sha"]
         run("git", "fetch", "-q", "origin", f"refs/pull/{int(target)}/head")
@@ -217,7 +218,8 @@ def lock(target):
                 problem = "Gemini has not said yet that nothing is left to fix"
             if not problem:
                 break
-    send(f"{REPO}/statuses/{head}", context=STATUS, state="failure" if problem else "success",
+    # "pending" closes the lock just like "failure", without reporting a fault
+    send(f"{REPO}/statuses/{head}", context=STATUS, state="pending" if problem else "success",
          description=problem or "Reviewed by OpenAI and Gemini, or no code in it")
     print(head, problem or "passed")
 
@@ -247,7 +249,10 @@ def push():
             sys.exit(f"Not pushed: {found[0]['description']}.")
         run("git", "push", "-q", "origin", f"{head}:refs/heads/main")
     finally:
-        run("git", "push", "-q", "origin", f":refs/heads/{branch}")
+        try:
+            run("git", "push", "-q", "origin", f":refs/heads/{branch}")
+        except subprocess.CalledProcessError:
+            print(f"Could not delete the temporary branch {branch}. It does no harm.")
     print(f"Pushed {head[:10]} to main.")
 
 

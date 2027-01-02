@@ -19,7 +19,7 @@ def github(monkeypatch):
     """One merged pull request, number 7, with both reviews of its last commit."""
     answers = {
         "files": "document_processor.py",
-        "pulls": [{"number": 7, "merged_at": "x", "state": "open", "created_at": "2027-01-01", "head": {"sha": HEAD}}],
+        "pulls": [{"number": 7, "merged_at": "x", "state": "open", "base": {"ref": "main"}, "created_at": "2027-01-01", "head": {"sha": HEAD}}],
         "reviews": [{"user": {"login": check_reviews.CODEX}, "commit_id": HEAD}],
         "comments": [],
         "findings": [
@@ -202,7 +202,7 @@ def test_lock_stays_closed(github, sent, change, problem):
     github["comments"] = [{"user": {"login": check_reviews.GEMINI}, "body": check_reviews.PASSED.format(HEAD)}]
     github.update(change)
     check_reviews.lock(HEAD)
-    assert sent["state"] == "failure" and problem in sent["description"]
+    assert sent["state"] == "pending" and problem in sent["description"]
 
 
 def test_lock_lets_documents_through(github, sent):
@@ -218,19 +218,22 @@ def test_gemini_is_not_noted_while_something_is_left_to_fix(github, sent):
     assert not sent
 
 
-def test_lock_leaves_a_closed_pull_request_alone(github, sent):
-    github["pulls"][0]["state"] = "closed"
+@pytest.mark.parametrize("change", [{"state": "closed"}, {"base": {"ref": "other"}}])
+def test_lock_leaves_other_pull_requests_alone(github, sent, change):
+    github["pulls"][0].update(change)
     check_reviews.lock("7")
     assert not sent
 
 
-@pytest.mark.parametrize("state, branch", [("success", "main"), ("failure", "main"), ("success", "draft")])
+@pytest.mark.parametrize("state, branch", [("success", "main"), ("pending", "main"), ("success", "draft")])
 def test_push_waits_for_the_lock(monkeypatch, state, branch):
     commands = []
-    statuses = [{"context": check_reviews.STATUS, "state": "pending", "description": "from before"}]
+    statuses = [{"context": check_reviews.STATUS, "state": "success", "description": "from before"}]
 
     def run(*command):
         commands.append(command[-1])
+        if command[-1].startswith(":"):
+            raise subprocess.CalledProcessError(1, command)  # Must not hide that main was pushed
         return branch if "--abbrev-ref" in command else HEAD + "\n"
 
     def send(path, **fields):

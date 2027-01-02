@@ -46,7 +46,7 @@ def pages(path):
 
 
 def is_code(path):
-    return not path.endswith(".md") and path not in ("VERSION", "docs/internal")
+    return not path.endswith(".md") and path != "VERSION" and not path.startswith("docs/internal")
 
 
 def changed_files(commit, folder="."):
@@ -54,7 +54,7 @@ def changed_files(commit, folder="."):
 
     For a merge: what it brings in, not what the main branch gained meanwhile.
     """
-    lines = run("git", "-C", str(folder), "diff-tree", "--root", "--no-commit-id", "--numstat", "-r",
+    lines = run("git", "-C", str(folder), "-c", "core.quotepath=false", "diff-tree", "--root", "--no-commit-id", "--numstat", "-r",
                 "--diff-merges=first-parent", "-I", '^__version__ = "[0-9.]+"$', commit).splitlines()
     return [line.split("\t")[2] for line in lines]
 

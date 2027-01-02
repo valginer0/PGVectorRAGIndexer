@@ -88,7 +88,7 @@ def test_code_without_a_pull_request_is_reported(github):
     assert "belongs to no pull request" in missing()
 
 
-@pytest.mark.parametrize("path", ["README.md", "VERSION", "docs/internal"])
+@pytest.mark.parametrize("path", ["README.md", "VERSION", "docs/internal", "docs/internal/plan.png"])
 def test_documents_need_no_review(github, path):
     github.update(files=path, reviews=[], gemini=[])
     assert missing() == ""
@@ -116,12 +116,12 @@ def test_a_new_version_number_needs_no_review(tmp_path):
 
     # A branch with documents only, started before the last change to the code
     git("checkout", "-q", "-b", "documents", "HEAD~1")
-    (tmp_path / "README.md").write_text("a")
+    (tmp_path / "Übersicht.md").write_text("a")
     git("add", "-A")
     git("commit", "-q", "-m", "a")
     git("checkout", "-q", "-")
     git("merge", "-q", "--no-ff", "--no-edit", "documents")
-    assert check_reviews.changed_files("HEAD", tmp_path) == ["README.md"]
+    assert check_reviews.changed_files("HEAD", tmp_path) == ["Übersicht.md"]
 
 
 @pytest.mark.parametrize("script", ["release.sh", "release-lite.sh"])

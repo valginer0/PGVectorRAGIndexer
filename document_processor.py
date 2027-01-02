@@ -1023,7 +1023,9 @@ class SpreadsheetLoader(DocumentLoader):
             )
             widths = Counter(
                 len(row) for row in islice(rows, 50)
-                if len(row) > 1 and not any(cell.count('"') % 2 for cell in row)
+                if len(row) > 1 and not any(
+                    cell.count('"') % 2 and re.search(r'[,;\t|]"|"[,;\t|]', cell) for cell in row
+                )
             )
             return max(((count, width) for width, count in widths.items()), default=(0, 0))
 

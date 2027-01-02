@@ -135,6 +135,7 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
     # Quotation marks that don't enclose a value
     ("id\tcol1\tcol2\n1\ta,\"b\t1,5\n2\tok\t2,5\n3\tok\t3,5\n4\tok\tc\",d\n5\ta,b\t5,5\n",
      "id: 2, col1: ok, col2: 2,5"),
+    ("name,notes\n" + 'Ann;Smith,"5"" pipe"\n' * 3, 'name: Ann;Smith, notes: 5" pipe'),
     ("size;text\n" + '5" pipe;a, b\n' * 60, 'size: 5" pipe, text: a, b'),
     # A space after the closing quotation mark
     ("name,notes\n" + 'Ann,"red;green;blue" \n' * 2 + 'Bob,"red;green;blue,tag" \n' * 2,

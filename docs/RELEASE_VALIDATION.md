@@ -61,6 +61,10 @@ the second sheet of an Excel file and a CSV file with lists in a column.
 **Reviews:** OpenAI and Gemini reviewed the last commit of pull requests 23 to 27, with
 nothing left to fix. The release script checked this before it started.
 
+**Update of a large library**, v2.17.8 to v2.17.9 on a Windows PC in daily use: 2,401
+documents, 131,221 chunks and the fingerprint of every document unchanged, license still
+active, all six comparison searches the same.
+
 The restart during the Windows setup was simulated by starting the setup again.
 
 **Not tested:** a real restart, the Windows SmartScreen warning, and the server on a Mac.

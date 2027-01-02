@@ -35,7 +35,7 @@ class TestCIGate:
     def test_tag_push_comes_after_the_gate(self, script):
         """The seam: main is pushed, CI judges it, only then does the tag go."""
         name, body = script
-        main_push = body.index("git push origin main")
+        main_push = body.index("check_reviews.py --push")
         gate = body.index("gh run list --commit")
         tag_push = body.index('git push origin "v$NEW_VERSION"')
         assert main_push < gate, f"{name} must push the commit before waiting on CI"

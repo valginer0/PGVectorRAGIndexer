@@ -258,7 +258,8 @@ echo -e "${GREEN}✓ Created tag v$NEW_VERSION${NC}"
 # Push the release commit first, WITHOUT the tag. The tag is what publishes a
 # release (it triggers the installer build and becomes the version users get),
 # so it must not go out until CI has judged this exact commit.
-git push origin main
+# GitHub's lock on main has to let the commit through first.
+python3 scripts/check_reviews.py --push
 
 # ── CI gate ─────────────────────────────────────────────────────────────────
 # v2.17.0 shipped a default install that returned 401 against its own machine.

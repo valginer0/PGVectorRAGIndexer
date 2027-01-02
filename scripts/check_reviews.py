@@ -3,6 +3,8 @@
     python3 scripts/check_reviews.py             # everything since the last release
     python3 scripts/check_reviews.py FROM TO     # the same for another range
     python3 scripts/check_reviews.py --copy DIR PR...   # copies of pull requests for Gemini
+    python3 scripts/check_reviews.py --passed PR        # tell the lock that Gemini is satisfied
+    python3 scripts/check_reviews.py --push             # push documents or a release to main
 
 release.sh and release-lite.sh run this first, and there is no option to skip it.
 2.17.8 went out without any outside review and read some files worse than 2.17.7;
@@ -15,6 +17,11 @@ the request that --copy prints. Both must have seen the last commit of the pull 
 A review alone does not show that its findings were dealt with. So each copy also
 holds all findings by OpenAI with the answers to them, and Gemini has to say for each
 pull request that nothing is left to fix.
+
+The lock: GitHub takes a commit into main only with the status "Outside reviews" on it.
+.github/workflows/outside-reviews.yml sets it, always with the files of main, so a change
+that weakens or removes the check has to pass the check first. The lock can't read
+PivaroFoundry; --passed looks at Gemini's answer there and notes the result on the pull request.
 """
 
 import base64
@@ -22,6 +29,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = "repos/valginer0/PGVectorRAGIndexer"
@@ -31,6 +39,9 @@ GEMINI = "valginer0"
 LABEL = "PGVectorRAGIndexer pull request {} at {}"
 FINDING = "OpenAI finding {}"
 DONE = "Pull request {}: nothing left to fix"
+PASSED = "<!-- gemini-passed:{} -->"
+STATUS = "Outside reviews"
+WORKFLOW = "outside-reviews.yml"
 REQUEST = f"""/gemini review
 Each file in `review/` is a pull request of PGVectorRAGIndexer: first the patch, then every
 finding by OpenAI with the answer to it. Check in the patch, not in the answers, that each
@@ -62,13 +73,18 @@ def is_code(path):
     return not path.endswith(".md") and path != "VERSION" and not path.startswith("docs/internal")
 
 
-def changed_files(commit, folder="."):
+def send(path, **fields):
+    run("gh", "api", path, *[part for name, value in fields.items() for part in ("-f", f"{name}={value}")])
+
+
+def changed_files(commit, folder=".", since=None):
     """All files it changes, except those with nothing but a new version number.
 
     For a merge: what it brings in, not what the main branch gained meanwhile.
     """
+    commits = [since, commit] if since else [commit]
     lines = run("git", "-C", str(folder), "-c", "core.quotepath=false", "diff-tree", "--root", "--no-commit-id", "--numstat", "-r",
-                "--diff-merges=first-parent", "-I", '^__version__ = "[0-9.]+"$', commit).splitlines()
+                "--diff-merges=first-parent", "-I", '^__version__ = "[0-9.]+"$', *commits).splitlines()
     return [line.split("\t")[2] for line in lines]
 
 
@@ -121,6 +137,23 @@ def says_done(answer, number):
     return bool(re.search(rf"^[\W_]*{re.escape(DONE.format(number))}[\W_]*$", answer, re.M | re.I))
 
 
+def problems_of(number, head, answers):
+    """What keeps the last commit of a pull request from counting as reviewed."""
+    problems = []
+    if not seen_by_codex(number, head):
+        problems.append(f"Pull request {number}: no OpenAI review of its last commit {head[:10]}.")
+    if LABEL.format(number, head) not in answers:
+        problems.append(f"Pull request {number}: no Gemini review of its last commit {head[:10]}.")
+        return problems
+    text, answer = answers[LABEL.format(number, head)]
+    unseen = [f for f in openai_findings(number) if FINDING.format(f) not in text]
+    if unseen:
+        problems.append(f"Pull request {number}: Gemini has not checked OpenAI's findings {unseen}.")
+    if not says_done(answer, number):
+        problems.append(f"Pull request {number}: Gemini does not say that nothing is left to fix.")
+    return problems
+
+
 def missing_reviews(start, end):
     pulls, problems = {}, []
     for commit in run("git", "rev-list", "--first-parent", f"{start}..{end}").split():
@@ -135,19 +168,69 @@ def missing_reviews(start, end):
         return problems
     answers = gemini_answers(min(p["created_at"] for p in pulls.values()))
     for number, pull in sorted(pulls.items()):
-        head = pull["head"]["sha"]
-        if not seen_by_codex(number, head):
-            problems.append(f"Pull request {number}: no OpenAI review of its last commit {head[:10]}.")
-        if LABEL.format(number, head) not in answers:
-            problems.append(f"Pull request {number}: no Gemini review of its last commit {head[:10]}.")
-            continue
-        text, answer = answers[LABEL.format(number, head)]
-        unseen = [f for f in openai_findings(number) if FINDING.format(f) not in text]
-        if unseen:
-            problems.append(f"Pull request {number}: Gemini has not checked OpenAI's findings {unseen}.")
-        if not says_done(answer, number):
-            problems.append(f"Pull request {number}: Gemini does not say that nothing is left to fix.")
+        problems += problems_of(number, pull["head"]["sha"], answers)
     return problems
+
+
+def passed(number):
+    """Note on the pull request that Gemini found nothing left to fix in its last commit."""
+    pull = api(f"{REPO}/pulls/{number}")
+    head = pull["head"]["sha"]
+    problems = problems_of(int(number), head, gemini_answers(pull["created_at"]))
+    if problems:
+        sys.exit("\n".join(problems))
+    send(f"{REPO}/issues/{number}/comments",
+         body=f"Gemini reviewed the last commit {head[:10]} and found nothing left to fix.\n\n{PASSED.format(head)}")
+
+
+def lock(target):
+    """Set the status of a commit, or of the last one of a pull request. GitHub runs this on main."""
+    if re.fullmatch(r"[0-9a-f]{40}", target):
+        head = target
+        pulls = [p for p in api(f"{REPO}/commits/{head}/pulls") if p["state"] == "open" and p["head"]["sha"] == head]
+    else:
+        pulls = [api(f"{REPO}/pulls/{int(target)}")]
+        head = pulls[0]["head"]["sha"]
+    run("git", "fetch", "-q", "origin", head)
+    base = run("git", "merge-base", "HEAD", head).strip()
+    problem = ""
+    if any(is_code(f) for f in changed_files(head, since=base)):
+        problem = "It changes code and is not the last commit of an open pull request"
+        for pull in pulls:
+            comments = pages(f"{REPO}/issues/{pull['number']}/comments")
+            problem = ""
+            if not seen_by_codex(pull["number"], head):
+                problem = "No OpenAI review of the last commit"
+            elif not any(c["user"]["login"] == GEMINI and PASSED.format(head) in c["body"] for c in comments):
+                problem = "Gemini has not said yet that nothing is left to fix"
+            if not problem:
+                break
+    send(f"{REPO}/statuses/{head}", context=STATUS, state="failure" if problem else "success",
+         description=problem or "Reviewed by OpenAI and Gemini, or no code in it")
+    print(head, problem or "passed")
+
+
+def push():
+    """Push HEAD to main once the lock has let it through. Only for commits without code."""
+    head = run("git", "rev-parse", "HEAD").strip()
+    branch = f"to-main-{head[:10]}"
+    run("git", "push", "-q", "origin", f"{head}:refs/heads/{branch}")
+    try:
+        send(f"{REPO}/actions/workflows/{WORKFLOW}/dispatches", ref="main", **{"inputs[commit]": head})
+        for _ in range(60):
+            time.sleep(5)
+            # The newest comes first
+            states = [s for s in api(f"{REPO}/commits/{head}/statuses") if s["context"] == STATUS]
+            if states:
+                break
+        else:
+            sys.exit("Not pushed: GitHub did not check the commit within 5 minutes.")
+        if states[0]["state"] != "success":
+            sys.exit(f"Not pushed: {states[0]['description']}.")
+        run("git", "push", "-q", "origin", f"{head}:refs/heads/main")
+    finally:
+        run("git", "push", "-q", "origin", f":refs/heads/{branch}")
+    print(f"Pushed {head[:10]} to main.")
 
 
 def copy(folder, numbers):
@@ -173,6 +256,12 @@ def copy(folder, numbers):
 def main(arguments):
     if arguments[:1] == ["--copy"]:
         return copy(arguments[1], arguments[2:])
+    if arguments[:1] == ["--passed"]:
+        return passed(arguments[1])
+    if arguments[:1] == ["--lock"]:
+        return lock(arguments[1])
+    if arguments == ["--push"]:
+        return push()
     if arguments:
         start, end = arguments
     else:

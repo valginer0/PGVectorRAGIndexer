@@ -144,7 +144,8 @@ echo -e "${GREEN}✓ Created tag v$NEW_VERSION${NC}"
 
 # Push the release commit first. The tag publishes the release, so it waits
 # for CI to judge this commit - see the same gate in release.sh.
-git push origin main
+# GitHub's lock on main has to let the commit through first.
+python3 scripts/check_reviews.py --push
 
 if [ "$SKIP_CI_GATE" = true ]; then
     echo -e "${YELLOW}⚠ Skipping the CI gate (--skip-ci-gate).${NC}"

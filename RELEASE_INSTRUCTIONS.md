@@ -20,7 +20,7 @@ The script will:
 - Update website links, `package.json`, and `index.html`
 - Commit the changes as `chore: Bump version to vX.Y.Z`
 - Create a git tag referencing the latest `CHANGELOG.md`
-- Push the commit to GitHub, wait for its checks, and push the tag only if all of them pass
+- Push the commit to GitHub through the lock on main (`scripts/check_reviews.py --push`), wait for its checks, and push the tag only if all of them pass
 
 *This push will automatically trigger 5 CI workflows, including the `Build Windows Installer` pipeline.*
 
@@ -196,7 +196,7 @@ git push origin :refs/tags/v2.0.0
 
 # Revert VERSION file
 git revert <commit-hash>
-git push origin main
+python3 scripts/check_reviews.py --push
 ```
 
 ## Troubleshooting

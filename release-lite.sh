@@ -157,18 +157,18 @@ else
     RELEASE_SHA=$(git rev-parse HEAD)
     echo -e "${GREEN}Waiting for CI on the release commit before publishing the tag...${NC}"
     for _ in $(seq 1 24); do
-        [ -n "$(gh run list --commit "$RELEASE_SHA" --limit 25 --json databaseId -q '.[].databaseId' 2>/dev/null)" ] && break
+        [ -n "$(gh run list --commit "$RELEASE_SHA" --event push --branch main --limit 25 --json databaseId -q '.[].databaseId' 2>/dev/null)" ] && break
         sleep 5
     done
     GATE_DEADLINE=$(( $(date +%s) + 2400 ))
-    while [ -n "$(gh run list --commit "$RELEASE_SHA" --limit 25 --json status -q '.[]|select(.status!="completed")' 2>/dev/null)" ]; do
+    while [ -n "$(gh run list --commit "$RELEASE_SHA" --event push --branch main --limit 25 --json status -q '.[]|select(.status!="completed")' 2>/dev/null)" ]; do
         if [ "$(date +%s)" -gt "$GATE_DEADLINE" ]; then
             echo -e "${RED}✗ CI did not finish within 40 minutes. Tag NOT pushed.${NC}"
             exit 1
         fi
         sleep 20
     done
-    FAILED=$(gh run list --commit "$RELEASE_SHA" --limit 25 \
+    FAILED=$(gh run list --commit "$RELEASE_SHA" --event push --branch main --limit 25 \
         --json conclusion,name -q '.[]|select(.conclusion!="success")|.name' 2>/dev/null | sort -u)
     if [ -n "$FAILED" ]; then
         echo -e "${RED}✗ CI is not green on the release commit. Tag NOT pushed.${NC}"

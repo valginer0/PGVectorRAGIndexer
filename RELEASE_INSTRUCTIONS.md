@@ -17,7 +17,7 @@ The script will:
 - Refuse to start unless OpenAI and Gemini have reviewed the last commit of every code pull request since the last release, with nothing left to fix (`python3 scripts/check_reviews.py`; how to ask for the reviews is in `.claude/skills/cut-release/SKILL.md`)
 - Run fast unit tests if a `venv` is present (skipping slow UI tests)
 - Automatically bump the `VERSION` file
-- Update website links, `package.json`, and `index.html`
+- Update links, `package.json` and `index.html` in the website repository, if it is checked out next to this one
 - Commit the changes as `chore: Bump version to vX.Y.Z`
 - Create a git tag referencing the latest `CHANGELOG.md`
 - Push the commit to GitHub through the lock on main (`scripts/check_reviews.py --push`), wait for its checks, and push the tag only if all of them pass

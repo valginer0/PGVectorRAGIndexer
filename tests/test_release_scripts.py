@@ -32,6 +32,12 @@ class TestCIGate:
         assert "gh run list --commit" in body, \
             f"{name} does not consult CI for the release commit"
 
+    def test_gate_looks_only_at_the_push_to_main(self, script):
+        """Other runs on the same commit, as for a comment, start and end at any time."""
+        name, body = script
+        assert body.count("gh run list --commit") == body.count(
+            'gh run list --commit "$RELEASE_SHA" --event push --branch main')
+
     def test_tag_push_comes_after_the_gate(self, script):
         """The seam: main is pushed, CI judges it, only then does the tag go."""
         name, body = script

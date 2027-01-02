@@ -69,8 +69,12 @@ def pages(path):
         page += 1
 
 
+def login(item):
+    return (item["user"] or {}).get("login")  # A deleted account leaves no user
+
+
 def is_code(path):
-    return not path.endswith(".md") and path != "VERSION" and not path.startswith("docs/internal")
+    return not path.endswith(".md") and path not in ("VERSION", "docs/internal") and not path.startswith("docs/internal/")
 
 
 def send(path, **fields):
@@ -89,11 +93,11 @@ def changed_files(commit, folder=".", since=None):
 
 
 def seen_by_codex(number, head):
-    if any(r["user"]["login"] == CODEX and r["commit_id"] == head
+    if any(login(r) == CODEX and r["commit_id"] == head
            for r in pages(f"{REPO}/pulls/{number}/reviews")):
         return True
     # Without findings it only leaves a comment
-    return any(c["user"]["login"] == CODEX and f"**Reviewed commit:** `{head[:10]}`" in c["body"]
+    return any(login(c) == CODEX and f"**Reviewed commit:** `{head[:10]}`" in c["body"]
                for c in pages(f"{REPO}/issues/{number}/comments"))
 
 
@@ -103,7 +107,7 @@ def openai_findings(number):
     for comment in pages(f"{REPO}/pulls/{number}/comments"):
         if comment.get("in_reply_to_id") in findings:
             findings[comment["in_reply_to_id"]].append(comment)
-        elif comment["user"]["login"] == CODEX:
+        elif login(comment) == CODEX:
             findings[comment["id"]] = [comment]
     return findings
 
@@ -115,7 +119,7 @@ def gemini_answers(since):
         done = re.match(r"\*\*Gemini review\*\* of ([0-9a-f]{7,40})", comment["body"])
         # Gemini's tool answers under this account. So does Claude, but through its app.
         # The mark at the end is missing when the review was cut off.
-        if (not done or comment["user"]["login"] != GEMINI
+        if (not done or login(comment) != GEMINI
                 or not re.search(r"<!-- gemini-review:\d+ -->\s*$", comment["body"])
                 or comment["performed_via_github_app"]):
             continue
@@ -188,20 +192,28 @@ def lock(target):
     if re.fullmatch(r"[0-9a-f]{40}", target):
         head = target
         pulls = [p for p in api(f"{REPO}/commits/{head}/pulls") if p["state"] == "open" and p["head"]["sha"] == head]
+        run("git", "fetch", "-q", "origin", head)
     else:
         pulls = [api(f"{REPO}/pulls/{int(target)}")]
+        if pulls[0]["state"] != "open":
+            return
         head = pulls[0]["head"]["sha"]
-    run("git", "fetch", "-q", "origin", head)
+        run("git", "fetch", "-q", "origin", f"refs/pull/{int(target)}/head")
     base = run("git", "merge-base", "HEAD", head).strip()
+    files = changed_files(head, since=base)
+    if head == target:
+        # Pushed as they are, so the check before a release will look at each commit
+        for commit in run("git", "rev-list", "--first-parent", f"{base}..{head}").split():
+            files += changed_files(commit)
     problem = ""
-    if any(is_code(f) for f in changed_files(head, since=base)):
+    if any(is_code(f) for f in files):
         problem = "It changes code and is not the last commit of an open pull request"
         for pull in pulls:
             comments = pages(f"{REPO}/issues/{pull['number']}/comments")
             problem = ""
             if not seen_by_codex(pull["number"], head):
                 problem = "No OpenAI review of the last commit"
-            elif not any(c["user"]["login"] == GEMINI and PASSED.format(head) in c["body"] for c in comments):
+            elif not any(login(c) == GEMINI and PASSED.format(head) in c["body"] for c in comments):
                 problem = "Gemini has not said yet that nothing is left to fix"
             if not problem:
                 break
@@ -212,21 +224,27 @@ def lock(target):
 
 def push():
     """Push HEAD to main once the lock has let it through. Only for commits without code."""
+    if run("git", "rev-parse", "--abbrev-ref", "HEAD").strip() not in ("main", "HEAD"):
+        sys.exit("Not pushed: another branch than main is checked out.")
     head = run("git", "rev-parse", "HEAD").strip()
+
+    def states():  # The newest comes first
+        return [s for s in api(f"{REPO}/commits/{head}/statuses") if s["context"] == STATUS]
+
     branch = f"to-main-{head[:10]}"
     run("git", "push", "-q", "origin", f"{head}:refs/heads/{branch}")
     try:
+        before = states()[:1]
         send(f"{REPO}/actions/workflows/{WORKFLOW}/dispatches", ref="main", **{"inputs[commit]": head})
         for _ in range(60):
             time.sleep(5)
-            # The newest comes first
-            states = [s for s in api(f"{REPO}/commits/{head}/statuses") if s["context"] == STATUS]
-            if states:
+            found = states()
+            if found[:1] != before:
                 break
         else:
             sys.exit("Not pushed: GitHub did not check the commit within 5 minutes.")
-        if states[0]["state"] != "success":
-            sys.exit(f"Not pushed: {states[0]['description']}.")
+        if found[0]["state"] != "success":
+            sys.exit(f"Not pushed: {found[0]['description']}.")
         run("git", "push", "-q", "origin", f"{head}:refs/heads/main")
     finally:
         run("git", "push", "-q", "origin", f":refs/heads/{branch}")

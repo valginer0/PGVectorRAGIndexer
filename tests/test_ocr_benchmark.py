@@ -1,4 +1,4 @@
-"""Reads 21 kinds of pictures and counts the words found, so that no kind gets worse unnoticed.
+"""Reads 23 kinds of pictures and counts the words found, so that no kind gets worse unnoticed.
 
 2.17.8 cleaned every picture before OCR. That rescued phone photos, and its tests
 showed it, but dark screenshots, pale letters and some clean scans lost words.
@@ -85,6 +85,17 @@ def table(colour):
     return page
 
 
+def numbers():
+    """A grid of two-digit numbers without any word."""
+    page = Page(1200, 1250, "white")
+    for row in range(20):
+        for column in range(10):
+            word = str(page.random.randint(10, 99))
+            page.draw.text((90 + column * 100, 60 + row * 55), word, "black", ImageFont.load_default(28))
+            page.words.append(word)
+    return page
+
+
 def half_dark():
     page = Page(1800, 800, "white")
     page.box((1000, 0, 1800, 800), (30, 30, 30))
@@ -133,6 +144,8 @@ PICTURES = {
     "pale blue letters": lambda: table((150, 205, 255)),
     "orange letters": lambda: table((255, 190, 90)),
     "pale letters with grain": lambda: table((150, 205, 255)).change(grain(3)),
+    "pale letters with strong grain": lambda: table((150, 205, 255)).change(grain(12)),
+    "small numbers": numbers,
     "half dark": half_dark,
     "coloured boxes": boxes,
     "clean scan": sheet,
@@ -156,6 +169,8 @@ MINIMUM = {
     "pale blue letters": 139,
     "orange letters": 139,
     "pale letters with grain": 139,
+    "pale letters with strong grain": 137,
+    "small numbers": 190,
     "half dark": 126,
     "coloured boxes": 76,
     "clean scan": 174,

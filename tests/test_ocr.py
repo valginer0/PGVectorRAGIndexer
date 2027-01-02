@@ -127,10 +127,10 @@ class TestImageDocumentLoader:
 
         monkeypatch.setattr(document_processor.Image, "open", lambda _path: img)
 
-        seen = {}
+        formats = []
 
         def fake_read(image, **_kwargs):
-            seen["format"] = image.format  # MPO is what Tesseract can't take
+            formats.append(image.format)  # MPO is what Tesseract can't take
             return {"text": ["", "plate", "number"], "conf": [-1, 96, 95],
                     "block_num": [1, 1, 1], "par_num": [0, 1, 1], "line_num": [0, 1, 1]}
 
@@ -139,7 +139,7 @@ class TestImageDocumentLoader:
         loader = ImageDocumentLoader()
         result = loader.load("phone_photo.jpg", ocr_mode="auto")
 
-        assert seen["format"] in (None, "PNG")
+        assert formats and set(formats) <= {None, "PNG"}
         assert result[0].page_content == "plate number"
     
     @pytest.mark.skipif(

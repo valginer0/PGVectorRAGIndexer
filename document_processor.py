@@ -82,8 +82,6 @@ SCANNED_PAGE_MAX_TEXT_CHARS = 200
 # Pictures of a page have at least this many pixels (a Letter page at 72 dpi).
 # Logos and signatures are smaller.
 SCANNED_PAGE_MIN_PIXELS = 400_000
-# Usual difference in brightness (0-255) between neighbouring pixels.
-MAX_GRAIN_OF_SMOOTH_PICTURE = 4
 
 NO_TEXT_WARNING = (
     "No readable text was found in this file. It can be found by its name only."
@@ -125,12 +123,12 @@ def _even_out(channel) -> "np.ndarray":
 
 def _read_with_score(
     image, config, layout: int, timeout: float
-) -> Tuple[str, Tuple[int, int, int]]:
+) -> Tuple[str, Tuple[int, int]]:
     """The text in a picture, and its score, to compare with other readings of it.
 
-    The score is the number of words Tesseract is fairly sure of. With as many
-    words, such as none in a table of small numbers, more sure characters win,
-    and then more text, so that an empty reading never beats one with text.
+    The score is the number of letters and digits in words Tesseract is fairly sure
+    of. Single Latin ones don't count: they are often specks. With as many, more
+    text wins, so that an empty reading never beats one with text.
     """
     found = pytesseract.image_to_data(
         image,
@@ -139,7 +137,7 @@ def _read_with_score(
         timeout=timeout,
         output_type=pytesseract.Output.DICT,
     )
-    text, words, characters, last = "", 0, 0, None
+    text, characters, last = "", 0, None
     for i, word in enumerate(found["text"]):
         word = str(word).strip()
         if not word:
@@ -150,28 +148,25 @@ def _read_with_score(
         text, last = text + word, line
         if float(found["conf"][i]) >= 60:
             length = sum(c.isalnum() for c in word)
-            words += length >= 3
-            characters += length
-    return text, (words, characters, len(text))
+            if length > 1 or not word.isascii():
+                characters += length
+    return text, (characters, len(text))
 
 
 def ocr_image(image, config) -> str:
     """Read the text in a picture of a page.
 
-    Evens out shadows first: in a phone photo, text on the darker side of the
-    paper is otherwise left out without any error. But that loses lines of some
-    smooth pictures, such as office scans and screenshots. So those are also read
-    as they are, and the better result is kept. Grainy ones are not: as they are,
-    they read badly and can take half a minute.
+    Reads it as it is, and with the shadows evened out: in a phone photo, text on
+    the darker side of the paper is otherwise left out without any error. But that
+    loses lines of some office scans and screenshots. The better reading is kept.
     Page segmentation mode 1 also detects pages that are sideways or upside down.
     It can be wrong about that, so the picture as it is is read without it (3).
     """
-    if image.mode != "L":
-        image = image.convert("RGB")
+    image = image.convert("L" if image.mode == "L" else "RGB")  # Also drops its file format
     gray = image.convert("L")
     pixels = np.asarray(gray, dtype="int16")
     grain = np.median(np.abs(np.diff(pixels, axis=1))) if image.width > 1 else 0
-    copies = [(image, 3)] if grain <= MAX_GRAIN_OF_SMOOTH_PICTURE else []
+    copies = [(image, 3)]
 
     # The evening takes the brightest spots for paper, so dark screenshots are inverted
     if np.median(pixels) < 128 and _light_on_dark(gray):

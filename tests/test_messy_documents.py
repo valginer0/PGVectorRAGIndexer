@@ -343,15 +343,9 @@ def test_photo_with_a_shadow_is_read_to_the_dark_side(processor, tmp_path):
     assert len(found) >= 0.95 * count
 
 
-@pytest.mark.parametrize("colour, scores, kept, layouts", [
-    ("white", [9, 5], 0, [3, 1]),  # as it is, without detecting the direction
-    ("white", [5, 9], 1, [3, 1]),  # and evened, as in 2.17.8
-    ("grainy", [5], 0, [1]),
-])
-def test_best_reading_is_kept(monkeypatch, colour, scores, kept, layouts):
+@pytest.mark.parametrize("scores, kept", [([9, 5], 0), ([5, 9], 1)])
+def test_best_reading_is_kept(monkeypatch, scores, kept):
     image = Image.new("RGB", (40, 20), "white")
-    if colour == "grainy":
-        image = Image.fromarray(np.random.default_rng(1).integers(0, 255, (20, 40, 3), "uint8"))
     seen = []
 
     def read(_copy, _config, layout, _timeout):
@@ -360,7 +354,7 @@ def test_best_reading_is_kept(monkeypatch, colour, scores, kept, layouts):
 
     monkeypatch.setattr(document_processor, "_read_with_score", read)
     assert document_processor.ocr_image(image, document_processor.get_config()) == f"copy {kept}"
-    assert seen == layouts
+    assert seen == [3, 1]  # as it is, without detecting the direction, and evened
 
 
 @needs_tesseract

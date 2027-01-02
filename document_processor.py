@@ -1013,23 +1013,34 @@ class SpreadsheetLoader(DocumentLoader):
         text = read_text_file(source_uri)
         csv.field_size_limit(2**31 - 1)
         separators = ",;\t|"
+        # Doubled quotation marks inside a quoted value don't enclose anything
+        sample = re.sub(
+            r'(?m)((?:^|[,;\t|]) *")([^"]*(?:""[^"]*)+)(?=" *(?:[,;\t|\r\n]|\Z))',
+            lambda value: value[1] + value[2].replace('""', "''"), text
+        )
 
         def score(separator: str) -> Tuple[int, int]:
             # The most rows with the same number of columns among the first 50. A row
             # that it leaves whole or cuts inside quotation marks counts as one of the
             # 50, unless there is nothing to split in it, as in a title.
             rows = list(islice((
-                row for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+                row for row in csv.reader(io.StringIO(sample, newline=""), delimiter=separator)
                 if len(row) > 1 or re.search(r"[,;\t|]", "".join(row))
-            ), 50))
-            # A few lines above column names with another separator are not in the table:
+            ), 1000))
+            # Lines above column names with another separator are not in the table:
             # "Acme, Berlin" above "item;price;tax"
-            for other in separators.replace(separator, ""):
-                first = next((i for i, row in enumerate(rows) if other in "".join(row)), 0)
-                if 2 * first < len(rows) and len(rows[first]) == 1 and rows[first][0].count(other) > 1:
+            lines = [separator.join(row) for row in rows]
+            for names in separators:
+                first = next((i for i, line in enumerate(lines) if names in line), 0)
+                if (
+                    first and len(set(separators) & set(lines[first])) == 1
+                    and lines[first].count(names) > (0 if first > 20 else 1)
+                    and len(lines) - first - 1 > min(first, 10)
+                ):
                     rows = rows[first:]
+                    break
             widths = Counter(
-                len(row) for row in rows
+                len(row) for row in rows[:50]
                 if len(row) > 1 and not any(
                     cell.count('"') % 2 and re.search(r'[,;\t|]"|"[,;\t|]', cell) for cell in row
                 )

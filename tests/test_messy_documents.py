@@ -125,6 +125,10 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
      "item: Nail, price: 1,5, tax: 2"),
     ("Acme, Berlin\nReport, 2026\nitem;code;price\n" + "Nail;02139;1,5\n" * 60,
      "item: Nail, code: 02139, price: 1,5"),
+    ("See Bob, Ann\nAsk Joe, Jim, or Al\nby mail, please\n" * 25 + "Name;Amount\n" + "Ann;123\n" * 60,
+     "Name: Ann, Amount: 123"),
+    ("Acme, Berlin, Germany\nReport, 2026\nitem;code;price\n" + "Nail;02139;1,5\n" * 60,
+     "item: Nail, code: 02139, price: 1,5"),
     ("item;price;tax\n" + "Nail;5;2\n" * 20 + "Sum, net, in EUR\n", "item: Nail, price: 5, tax: 2"),
     ("Acme, Berlin\nReport, 2026\nitem;price, net;tax\n" + "Nail;1,5;2,5\n" * 10,
      "item: Nail, price, net: 1,5, tax: 2,5"),
@@ -139,6 +143,7 @@ def test_csv_with_line_separators_inside_a_value(processor, tmp_path):
     ("id\tcol1\tcol2\n1\ta,\"b\t1,5\n2\tok\t2,5\n3\tok\t3,5\n4\tok\tc\",d\n5\ta,b\t5,5\n",
      "id: 2, col1: ok, col2: 2,5"),
     ("name,notes\n" + 'Ann;Smith,"5"" pipe"\n' * 3, 'name: Ann;Smith, notes: 5" pipe'),
+    ("name,notes\n" + 'Ann;5" pipe,"6"";ok"\n' * 3, 'name: Ann;5" pipe, notes: 6";ok'),
     ("size;text\n" + '5" pipe;a, b\n' * 60, 'size: 5" pipe, text: a, b'),
     # A space after the closing quotation mark
     ("name,notes\n" + 'Ann,"red;green;blue" \n' * 2 + 'Bob,"red;green;blue,tag" \n' * 2,

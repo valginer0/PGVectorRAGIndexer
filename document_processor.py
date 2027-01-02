@@ -18,6 +18,7 @@ import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple, Union
 import mimetypes
@@ -1012,17 +1013,18 @@ class SpreadsheetLoader(DocumentLoader):
         text = read_text_file(source_uri)
         csv.field_size_limit(2**31 - 1)
 
-        # Separators inside quoted values don't count
-        unquoted = re.sub(
-            r'(^|[,;\t|])"[^"]*(?:""[^"]*)*" *(?=[,;\t|\r\n]|\Z)', r"\1x", text, flags=re.M
-        )
-
         def score(separator: str) -> Tuple[int, int]:
-            # The most lines with the same number of columns, and then the most columns.
-            # All lines count: one inside the values, as in a,red;green or 1,5;2,5, is
-            # often missing in the column names. Not splitlines(): it cuts elsewhere too.
-            lines = re.split(r"[\r\n]+", unquoted)
-            widths = Counter(line.count(separator) + 1 for line in lines if separator in line)
+            # The most rows with the same number of columns among the first 50. A row
+            # that it leaves whole or cuts inside quotation marks counts as one of the
+            # 50, unless there is nothing to split in it, as in a title.
+            rows = (
+                row for row in csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+                if len(row) > 1 or re.search(r"[,;\t|]", "".join(row))
+            )
+            widths = Counter(
+                len(row) for row in islice(rows, 50)
+                if len(row) > 1 and not any(cell.count('"') % 2 for cell in row)
+            )
             return max(((count, width) for width, count in widths.items()), default=(0, 0))
 
         separator = max(",;\t|", key=score)

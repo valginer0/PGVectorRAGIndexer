@@ -1144,14 +1144,27 @@ class SpreadsheetLoader(DocumentLoader):
     def _rows_to_documents(rows: List[List[Any]], label: str, source_uri: str) -> List[Document]:
         """One document per row, each value with its column name."""
         rows = [[str(cell).strip() for cell in row] for row in rows]
-        widths = [sum(1 for cell in row if cell) for row in rows]
-        # The column names come first, except for a title or notes above the table.
-        # In a table of two columns, the corner above the row names is often empty.
-        enough = max(widths) // 2 + 1
-        header_index = next(
-            i for i, width in enumerate(widths)
-            if width >= enough or (width and enough == 2 and not rows[i][0])
-        )
+        filled = [[i for i, cell in enumerate(row) if cell] for row in rows]
+
+        def first_names(columns: int) -> int:
+            # The column names come first, except for a title or notes above the table.
+            # In a table of two columns, the corner above the row names is often empty.
+            enough = columns // 2 + 1
+            return next(
+                i for i, cells in enumerate(filled)
+                if len(cells) >= enough or (cells and enough == 2 and not rows[i][0])
+            )
+
+        columns = max(map(len, filled))
+        header_index = first_names(columns)
+        # If the table has already begun above that one, it is only a row with a remark
+        # far to the right. Fewer than five rows above it can also be titles, and so
+        # can more, if the wide rows aren't the exception.
+        alike = Counter(tuple(cells) for cells in filled if len(cells) > 2).most_common(1)
+        wide = sum(len(cells) > columns // 2 for cells in filled)
+        if (alike and alike[0][1] > 2 * wide
+                and filled[:header_index].count(list(alike[0][0])) >= 5):
+            header_index = first_names(len(alike[0][0]))
         header = rows[header_index]
 
         def document(text: str, row_index: int) -> Document:

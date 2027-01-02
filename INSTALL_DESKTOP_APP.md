@@ -215,7 +215,7 @@ The desktop app has six tabs, ordered by typical workflow:
 
 1. **Upload** – Add documents to the system. Upload individual files or entire folders. Full file paths are preserved.
    - **OCR Mode**: Choose how scanned documents are handled:
-     - `Auto` (default): Uses OCR only when native text extraction fails
+     - `Auto` (default): Reads typed text directly and uses OCR for scanned pages and pictures
      - `Skip`: Faster, never uses OCR (good for native text documents)
      - `Only`: Process only files that require OCR (useful for image-only batches)
    - **Incremental Indexing**: Files with unchanged content are automatically skipped (hash-based detection)

@@ -115,6 +115,13 @@ Both modes run **entirely on your hardware** — no cloud, no external services,
 
 ### 🆕 Latest Fixes (v2.17.8)
 
+- **✅ Reads Screenshots Again**: Version 2.17.8 lost part of the text in screenshots and in some clean scans, mostly small light letters on a dark background. RagVault now reads such pictures in two ways and keeps the better result. A page that needs both takes longer.
+- **✅ Reads Large CSV Files Correctly**: Files with lists or decimal commas in a column are no longer split at the wrong character, and one unusually wide row no longer hides the column names.
+- **✅ Keeps Paragraphs Together**: Text files with Windows line ends are no longer cut in the middle of a paragraph.
+- **✅ Add Files From 2.17.8 Again**: Files indexed with version 2.17.8 keep their old text until you add them again with **Force Reindex**. This matters for screenshots, scans, and CSV, Excel and text files.
+
+### Recent Fixes (v2.17.8)
+
 - **✅ Reads Scans It Used to Skip**: Scanned pages are read even when the same PDF also has typed text, such as a cover letter. Sideways scans, every page of a TIFF fax and text in the shadow of a phone photo are read too.
 - **✅ Reads Whole Excel and Word Files**: All sheets of an Excel file are indexed, ZIP codes and part numbers keep their leading zeros, and **Select Folder** no longer leaves out Excel and CSV files. In Word files, headers, footers, footnotes, text boxes and pasted scans are read.
 - **✅ Says When Something Could Not Be Read**: The app points out files without readable text, and names the files in a folder whose type it can't index.
@@ -642,7 +649,7 @@ curl -X POST "http://localhost:8000/upload-and-index" \
 
 **Upload with OCR mode** (for scanned documents/images):
 ```bash
-# Auto mode (default) - uses OCR only when native text extraction fails
+# Auto mode (default) - reads typed text directly and uses OCR for scanned pages and pictures
 curl -X POST "http://localhost:8000/upload-and-index" \
   -F "file=@scanned_contract.pdf" \
   -F "ocr_mode=auto"

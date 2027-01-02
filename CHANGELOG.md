@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The step that evens out shadows in phone photos caused it. RagVault now reads
   such pictures both with and without that step and keeps the better result,
   so a page that needs both takes longer
+- **Large CSV files could be split at the wrong character** when a column held
+  lists or decimal commas, which mixed up the column names
+- A sheet or CSV file with one unusually wide row lost its column names
+- Text files with Windows line ends were cut in the middle of paragraphs
+
+Files indexed with 2.17.8 keep their old text until they are added again with
+"Force reindex".
+
+### Changed
+- A release now needs reviews by OpenAI and Gemini of every code change, with
+  nothing left to fix. The release scripts refuse to start without them
 
 ## [2.17.8] - 2027-01-01
 

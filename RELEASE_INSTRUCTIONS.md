@@ -14,12 +14,13 @@ We now use an automated script to handle version bumping across all files, test 
 
 The script will:
 - Verify your git tree is clean
+- Refuse to start unless OpenAI and Gemini have reviewed the last commit of every code pull request since the last release, with nothing left to fix (`python3 scripts/check_reviews.py`; how to ask for the reviews is in `.claude/skills/cut-release/SKILL.md`)
 - Run fast unit tests if a `venv` is present (skipping slow UI tests)
 - Automatically bump the `VERSION` file
 - Update website links, `package.json`, and `index.html`
-- Commit the changes as `chore: bump version to vX.Y.Z [skip ci]`
+- Commit the changes as `chore: Bump version to vX.Y.Z`
 - Create a git tag referencing the latest `CHANGELOG.md`
-- Push to GitHub (main and tag)
+- Push the commit to GitHub, wait for its checks, and push the tag only if all of them pass
 
 *This push will automatically trigger 5 CI workflows, including the `Build Windows Installer` pipeline.*
 

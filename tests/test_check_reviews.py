@@ -88,8 +88,9 @@ def test_code_without_a_pull_request_is_reported(github):
     assert "belongs to no pull request" in missing()
 
 
-def test_documents_need_no_review(github):
-    github.update(files="README.md", reviews=[], gemini=[])
+@pytest.mark.parametrize("path", ["README.md", "VERSION", "docs/internal"])
+def test_documents_need_no_review(github, path):
+    github.update(files=path, reviews=[], gemini=[])
     assert missing() == ""
 
 

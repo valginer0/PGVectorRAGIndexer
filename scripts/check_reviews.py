@@ -46,7 +46,7 @@ def pages(path):
 
 
 def is_code(path):
-    return not path.endswith(".md") and path != "VERSION"
+    return not path.endswith(".md") and path not in ("VERSION", "docs/internal")
 
 
 def changed_files(commit, folder="."):
@@ -87,7 +87,7 @@ def gemini_labels(since):
             if file["type"] != "file":
                 continue
             blob = api(f"{GEMINI_REPO}/git/blobs/{file['sha']}")
-            labels.add(base64.b64decode(blob["content"]).decode("utf-8", "replace").split("\n")[0])
+            labels.add(base64.b64decode(blob["content"]).decode("utf-8", "replace").split("\n")[0].rstrip("\r"))
     return labels
 
 
@@ -115,6 +115,7 @@ def missing_reviews(start, end):
 
 def copy(folder, numbers):
     """Write one patch for each pull request, labelled so that the check finds it."""
+    Path(folder).mkdir(parents=True, exist_ok=True)
     for number in numbers:
         pull = api(f"{REPO}/pulls/{number}")
         head = pull["head"]["sha"]
@@ -123,7 +124,7 @@ def copy(folder, numbers):
         # Gemini's tool takes Python decorators for email addresses
         patch = re.sub(r"@(?=[A-Za-z])", "(at)", patch)
         path = Path(folder) / f"pull-{number}.patch"
-        path.write_text(f"{LABEL.format(number, head)}\n\n{pull['title']}\n\n{patch}", encoding="utf-8")
+        path.write_bytes(f"{LABEL.format(number, head)}\n\n{pull['title']}\n\n{patch}".encode("utf-8"))
         print(path)
 
 
